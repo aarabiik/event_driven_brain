@@ -727,12 +727,25 @@ pub fn run_text_benchmark(
                         let lower_text = text.to_lowercase();
                         let concept_query = crate::env::concept_lang::ru_to_concepts(&text);
 
-                        // Online Sequence STDP: immediately wire adjacent prompt tokens
+                        // Online Sequence STDP: immediately wire adjacent prompt tokens (filtering toki_pona)
                         let prompt_tokens: Vec<&str> = concept_query
                             .split_whitespace()
                             .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '<' && c != '>'))
-                            .filter(|t| !t.is_empty())
+                            .filter(|t| !t.is_empty() && !crate::sensory::is_toki_pona_token(t))
                             .collect();
+                        let kb_hits = brain.inject_kb_facts(&text);
+                        let code_intent = brain.detect_code_intent(&text);
+                        if code_intent.is_code {
+                            let (code_out, val) = crate::motor::code::synthesize_validated_code(&code_intent);
+                            if val.is_valid {
+                                brain.apply_critic_feedback(crate::plasticity::FeedbackKind::Praise, &[], &[]);
+                            }
+                            let reply = format!("[ФАКТ]\n```\n{}\n```", code_out);
+                            srv.broadcast(&brain.build_telemetry_snapshot("Code Synthesized (v2.0)", &[], Some(reply), Some("insight".to_string())));
+                            brain.clear_virtual_slots();
+                            continue;
+                        }
+                        let _kb_top_support = kb_hits.first().map(|h| h.kb_support).unwrap_or(0.0);
                         let mut prompt_nodes: Vec<usize> = Vec::new();
                         for &tok in &prompt_tokens {
                             let tok_id = interactive_concept_codec.concept_to_id(tok);

@@ -614,7 +614,10 @@
             </div>
             <div class="metric-badge">
                 <span class="metric-label">Dopamine:</span>
-                <span id="stat-dopamine" class="metric-val">100%</span>
+                <button class="btn-small" onclick="sendWsCmd('feedback_praise')" title="Похвалить (+Дофамин)">👍 Похвалить</button>
+            <button class="btn-small" onclick="sendWsCmd('feedback_bad_style')" title="Ошибка стиля (-Дофамин)">👎 Стиль (-Дофамин)</button>
+            <button class="btn-small" onclick="sendWsCmd('feedback_bad_fact')" title="Ошибка факта (-Дофамин)">👎 Факт (-Дофамин)</button>
+            <span id="stat-dopamine" class="metric-val">100%</span>
             </div>
             <div class="metric-badge">
                 <span class="metric-label">Chaos/Noise:</span>
@@ -827,7 +830,7 @@
 
                 const metaDiv = document.createElement('div');
                 metaDiv.className = 'msg-meta';
-                metaDiv.innerHTML = `<span>COGNITIVE BRAIN</span><span class="bubble-dopamine">DOPAMINE: ${formatDopamine(brainState.dopamine)}</span>`;
+                metaDiv.innerHTML = `<span>COGNITIVE BRAIN</span><span class="bubble-dopamine">DOPAMINE: ${formatDopamine(brainState.dopamine)} | [АССОЦИАЦИЯ]</span>`;
                 msgDiv.appendChild(metaDiv);
 
                 const ruDiv = document.createElement('div');

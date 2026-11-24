@@ -8,6 +8,44 @@ use crate::kb::KbHit;
 use crate::viz::server::{TelemetryServer, UiCommand};
 use tracing::info;
 
+pub fn is_toki_pona_token(tok: &str) -> bool {
+    let lower = tok.to_lowercase();
+    matches!(
+        lower.as_str(),
+        "toki_pona"
+            | "ken_pali"
+            | "kalama_toki"
+            | "seme"
+            | "sina"
+            | "mi"
+            | "li"
+            | "pi"
+            | "la"
+            | "en"
+            | "tawa"
+            | "pona"
+            | "pali"
+            | "ilo_sona"
+            | "wawa"
+            | "seli"
+            | "lape"
+            | "awen"
+            | "alasa"
+            | "sona"
+            | "lon"
+            | "insa"
+            | "pini"
+            | "sin"
+    ) || lower.starts_with("toki_")
+        || lower.starts_with("pali_")
+        || lower.starts_with("jan_")
+        || lower.starts_with("sijelo_")
+        || lower.starts_with("geo_")
+        || lower.starts_with("forma_")
+        || lower.starts_with("tomo_")
+        || lower.starts_with("priroda_")
+}
+
 #[derive(Debug, Clone)]
 pub struct CodeIntent {
     pub is_code: bool,
