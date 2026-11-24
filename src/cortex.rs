@@ -5,7 +5,7 @@ use crate::io::text_stream::VOCAB_SIZE;
 use crate::modules::regions::BrainModules;
 use crate::plasticity::awake::{AwakePlasticityEngine, PlasticityConfig};
 use crate::plasticity::hippocampus::Hippocampus;
-use crate::plasticity::sleep::{SleepConfig, SleepEngine, SleepPhaseReport};
+use crate::plasticity::sleep::{SleepConfig, SleepEngine};
 use crate::viz::server::TelemetryServer;
 
 pub struct BrainSystem {
@@ -140,14 +140,6 @@ impl BrainSystem {
             last_response_nodes: Vec::new(),
             last_prompt_nodes: Vec::new(),
         }
-    }
-
-    pub fn sleep(&mut self) -> SleepPhaseReport {
-        self.sleep_engine.execute_sleep_phase(
-            &mut self.graph,
-            &mut self.event_bus,
-            &mut self.modules,
-        )
     }
 
     /// Active Insight Generation on Knowledge Impasse
