@@ -1,4 +1,5 @@
-﻿use crate::cortex::BrainSystem;
+﻿use crate::code::TargetLang;
+use crate::cortex::BrainSystem;
 use crate::env;
 use crate::env::grid_puzzle::{Action, GridPuzzle};
 use crate::io::concept_codec::ConceptCodec;
@@ -7,7 +8,56 @@ use crate::kb::KbHit;
 use crate::viz::server::{TelemetryServer, UiCommand};
 use tracing::info;
 
+#[derive(Debug, Clone)]
+pub struct CodeIntent {
+    pub is_code: bool,
+    pub lang: TargetLang,
+    pub ast_hints: Vec<String>,
+    pub identifiers: Vec<String>,
+}
+
 impl BrainSystem {
+    /// Code Intent Gate: определяет языковое намерение и AST-подсказки.
+    pub fn detect_code_intent(&self, prompt: &str) -> CodeIntent {
+        let lower = prompt.to_lowercase();
+        let lang = if lower.contains("python") || lower.contains("пайтон") || lower.contains("питон") {
+            TargetLang::Python
+        } else if lower.contains("c++") || lower.contains("cpp") || lower.contains("си++") {
+            TargetLang::Cpp
+        } else {
+            TargetLang::Rust
+        };
+
+        let is_code = lower.contains("напиши")
+            || lower.contains("код")
+            || lower.contains("функц")
+            || lower.contains("алгоритм")
+            || lower.contains("two sum")
+            || lower.contains("поиск")
+            || lower.contains("rust")
+            || lower.contains("python")
+            || lower.contains("c++");
+
+        let mut ast_hints = vec!["ast_fn".to_string(), "ast_var".to_string()];
+        if lower.contains("цикл") || lower.contains("for") || lower.contains("поиск") || lower.contains("sum") {
+            ast_hints.push("ast_for".to_string());
+        }
+        if lower.contains("если") || lower.contains("if") || lower.contains("услов") {
+            ast_hints.push("ast_if".to_string());
+        }
+        if lower.contains("while") || lower.contains("пока") {
+            ast_hints.push("ast_while".to_string());
+        }
+        ast_hints.push("ast_ret".to_string());
+
+        CodeIntent {
+            is_code,
+            lang,
+            ast_hints,
+            identifiers: vec!["solve".to_string()],
+        }
+    }
+
     /// Запрашивает top-16 релевантных фактов из KnowledgeBase и временно привязывает к virtual_slots.
     pub fn inject_kb_facts(&mut self, query: &str) -> Vec<KbHit> {
         self.clear_virtual_slots();

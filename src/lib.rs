@@ -1,3 +1,4 @@
+pub mod code;
 pub mod core;
 pub mod cortex;
 pub mod env;

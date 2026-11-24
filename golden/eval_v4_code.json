@@ -1,0 +1,70 @@
+{
+  "source": "mega_mind.bin",
+  "load_ms": 92.73,
+  "active_neurons": 5924,
+  "active_synapses": 6440,
+  "ram_mb": 13.00,
+  "tests_status": "30/30 passed",
+  "results": [
+    {
+      "prompt": "Привет",
+      "response": "Я тебя я.",
+      "chain": ["mi", "sina", "ilo_sona"],
+      "latency_ms": 194.53
+    },
+    {
+      "prompt": "как дела",
+      "response": "Чувствует почему в готов думать и отвечать.",
+      "chain": ["pilin", "seme", "lon", "sona", "pona"],
+      "latency_ms": 520.66
+    },
+    {
+      "prompt": "что ты умеешь",
+      "response": "Обсуждать мысли и идеи ищет когнитивный движок помнит.",
+      "chain": ["toki_sin", "alasa", "ilo_sona", "li", "awen"],
+      "latency_ms": 590.85
+    },
+    {
+      "prompt": "кто ты и как ты думаешь?",
+      "response": "Привет! Время создаёшь тебя человек.",
+      "chain": ["toki_pona", "tenpo", "pali", "sina", "jan"],
+      "latency_ms": 846.23
+    },
+    {
+      "prompt": "почему сон помогает придумывать идеи?",
+      "response": "Я и отдыхаю хорошо.",
+      "chain": ["mi", "en", "lape", "pi", "pona"],
+      "latency_ms": 674.52
+    },
+    {
+      "prompt": "напиши Two Sum на Rust",
+      "response": "Цикл последовательно обрабатывает каждый элемент коллекции функция хэш-таблица я реализую алгоритм Two Sum через хэш-таблицу на Rust возврат.",
+      "chain": ["lang_rust", "ast_for", "lang_python", "ast_fn", "ast_map", "ast_two_sum", "ast_ret"],
+      "latency_ms": 1159.38
+    },
+    {
+      "prompt": "напиши бинарный поиск на Python",
+      "response": "Давай разберёмся: Python — интерпретируемый язык с динамической типизацией и чистым синтаксисом на отступах, отличный для быстрого прототипирования и скриптов, я понимает.",
+      "chain": ["phr_start_davay_razberemsya", "phr_pred_lang_python_info", "lang_cpp", "ilo_sona", "sona"],
+      "latency_ms": 867.79
+    },
+    {
+      "prompt": "ты умеешь писать на пайтоне?",
+      "response": "Хорошо тебя говоришь радость я.",
+      "chain": ["pona", "sina", "toki", "pilin_pona", "ilo_sona"],
+      "latency_ms": 805.70
+    },
+    {
+      "prompt": "напиши функцию факториала на C++",
+      "response": "Давай разберёмся:функция инкапсулирует повторяемую логику, принимает параметры и возвращает результат, а также C++ — высокопроизводительный компилируемый язык с прямым управлением памятью, указателями и шаблонами, так что можешь смело проверять меня на любой задаче или научить чему-то новому.",
+      "chain": ["phr_start_davay_razberemsya", "phr_pred_sem_fn", "lang_cpp", "phr_pred_lang_cpp_info", "phr_end_prover_na_dele"],
+      "latency_ms": 796.04
+    },
+    {
+      "prompt": "что такое STDP и консолидация?",
+      "response": "Если создаёшь тебя пар, то луна.",
+      "chain": ["pali", "sina", "kon", "la", "mun"],
+      "latency_ms": 517.83
+    }
+  ]
+}

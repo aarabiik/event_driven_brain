@@ -2,6 +2,7 @@
 use tracing::{info, warn, Level};
 use tracing_subscriber::FmtSubscriber;
 
+mod code;
 mod core;
 mod cortex;
 mod env;
