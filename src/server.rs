@@ -746,6 +746,47 @@ pub fn run_text_benchmark(
                             continue;
                         }
                         let _kb_top_support = kb_hits.first().map(|h| h.kb_support).unwrap_or(0.0);
+                        let mut potentials = vec![0.0f32; brain.csr.num_neurons.max(1)];
+                        let prompt_u32: Vec<u32> = brain.last_prompt_nodes.iter().map(|&x| x as u32).collect();
+                        let mut hippo_mem = crate::memory::HippocampusMemory::new(32);
+                        let mut entity_tracker = crate::memory::EntityTracker::new();
+                        for w in text.split_whitespace() {
+                            entity_tracker.observe(w);
+                        }
+                        hippo_mem.prime_cortex(&prompt_u32, &mut potentials);
+                        brain.csr.propagate_active(&prompt_u32, &mut potentials);
+
+                        let mut candidates: Vec<(String, f32, f32, f32)> = Vec::new();
+                        for hit in &kb_hits {
+                            for w in hit.text.split_whitespace().take(6) {
+                                let clean = w.trim_matches(|c: char| !c.is_alphanumeric());
+                                if clean.chars().count() >= 3 {
+                                    candidates.push((clean.to_string(), hit.kb_support, 1.0, 0.05));
+                                }
+                            }
+                        }
+                        let (beam_concepts, beam_text) = crate::motor::speech::beam_search_morph_decode(&candidates, 16, 0.65);
+                        let conf = crate::motor::speech::classify_confidence(_kb_top_support, beam_concepts.len());
+                        let conf_badge = match conf {
+                            crate::motor::speech::ConfidenceLabel::Fact => "[ФАКТ]",
+                            crate::motor::speech::ConfidenceLabel::Association => "[АССОЦИАЦИЯ]",
+                            crate::motor::speech::ConfidenceLabel::Guess => "[ДОГАДКА]",
+                        };
+                        if !beam_text.is_empty() && !candidates.is_empty() {
+                            let reply = format!("{} {}", conf_badge, beam_text);
+                            brain.apply_online_stdp(&[], 12);
+                            hippo_mem.record_episode(crate::memory::EpisodeTrace {
+                                turn: dialogue_turns_counter as u32,
+                                concepts: prompt_u32,
+                                active_edges: Vec::new(),
+                                entities: Vec::new(),
+                                dopamine: brain.modules.dopamine,
+                                salience: 1.0 + _kb_top_support,
+                            });
+                            srv.broadcast(&brain.build_telemetry_snapshot("Speech Synthesized (v2.0)", &[], Some(reply), Some("insight".to_string())));
+                            brain.clear_virtual_slots();
+                            continue;
+                        }
                         let mut prompt_nodes: Vec<usize> = Vec::new();
                         for &tok in &prompt_tokens {
                             let tok_id = interactive_concept_codec.concept_to_id(tok);
@@ -1050,6 +1091,16 @@ pub fn run_text_benchmark(
                     }
                     UiCommand::Feedback { positive } => {
                         last_activity = std::time::Instant::now();
+                        let resp_nodes = brain.last_response_nodes.clone();
+                        brain.apply_critic_feedback(
+                            if positive {
+                                crate::plasticity::FeedbackKind::Praise
+                            } else {
+                                crate::plasticity::FeedbackKind::BadStyle
+                            },
+                            &[],
+                            &resp_nodes,
+                        );
                         if positive {
                             brain.modules.dopamine = 1.85;
                             for i in 0..brain.last_response_nodes.len() {
