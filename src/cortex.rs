@@ -6,10 +6,12 @@ use crate::modules::regions::BrainModules;
 use crate::plasticity::awake::{AwakePlasticityEngine, PlasticityConfig};
 use crate::plasticity::hippocampus::Hippocampus;
 use crate::plasticity::sleep::{SleepConfig, SleepEngine};
+use crate::store::CsrGraph;
 use crate::viz::server::TelemetryServer;
 
 pub struct BrainSystem {
     pub graph: BrainGraph,
+    pub csr: CsrGraph,
     pub event_bus: EventBus,
     pub modules: BrainModules,
     pub awake_engine: AwakePlasticityEngine,
@@ -35,8 +37,10 @@ impl BrainSystem {
         // 12 sensory inputs, 32 associative neurons, 2 critic neurons, 4 motor outputs (Up, Down, Left, Right)
         modules.build_topology(&mut graph, 12, 32, 2, 4);
 
+        let csr = CsrGraph::from_brain_graph(&graph);
         Self {
             graph,
+            csr,
             event_bus,
             modules,
             awake_engine,
@@ -77,8 +81,10 @@ impl BrainSystem {
         // 96 sensory neurons (1 dedicated primary + 2 temporal chord channels per token), 256 associative neurons, 2 critic neurons, 96 motor neurons
         modules.build_topology(&mut graph, VOCAB_SIZE, 256, 2, VOCAB_SIZE);
 
+        let csr = CsrGraph::from_brain_graph(&graph);
         Self {
             graph,
+            csr,
             event_bus,
             modules,
             awake_engine,
@@ -129,8 +135,10 @@ impl BrainSystem {
             }
         }
 
+        let csr = CsrGraph::from_brain_graph(&graph);
         Self {
             graph,
+            csr,
             event_bus,
             modules,
             awake_engine,

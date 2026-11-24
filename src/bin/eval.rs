@@ -8,6 +8,7 @@ use event_driven_brain::io::loader::BrainSnapshot;
 use event_driven_brain::plasticity::awake::AwakePlasticityEngine;
 use event_driven_brain::plasticity::hippocampus::Hippocampus;
 use event_driven_brain::plasticity::sleep::SleepEngine;
+use event_driven_brain::store::CsrGraph;
 
 fn get_process_ram_mb() -> f64 {
     let pid = std::process::id();
@@ -49,8 +50,10 @@ fn main() {
     let (mut brain, mut codec, source) = if Path::new("mega_mind.bin").exists() {
         let snapshot = BrainSnapshot::load_from_file("mega_mind.bin")
             .expect("Failed to load mega_mind.bin");
+        let csr = CsrGraph::from_brain_graph(&snapshot.graph);
         let b = BrainSystem {
             graph: snapshot.graph,
+            csr,
             event_bus: EventBus::new(),
             modules: snapshot.modules,
             awake_engine: AwakePlasticityEngine::new(Default::default()),

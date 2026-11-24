@@ -12,6 +12,7 @@ mod motor;
 mod plasticity;
 mod sensory;
 mod server;
+mod store;
 mod types;
 mod viz;
 
@@ -228,8 +229,10 @@ mod tests {
         let snapshot = BrainSnapshot::load_from_file(snapshot_path)
             .expect("Failed to load dialogue_mind.bin");
 
+        let csr = crate::store::CsrGraph::from_brain_graph(&snapshot.graph);
         let mut brain = BrainSystem {
             graph: snapshot.graph,
+            csr,
             event_bus: EventBus::new(),
             modules: snapshot.modules,
             awake_engine: AwakePlasticityEngine::new(Default::default()),

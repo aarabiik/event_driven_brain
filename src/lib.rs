@@ -8,6 +8,7 @@ pub mod motor;
 pub mod plasticity;
 pub mod sensory;
 pub mod server;
+pub mod store;
 pub mod types;
 pub mod viz;
 
