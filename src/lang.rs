@@ -1,0 +1,629 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pos {
+    Noun,
+    Verb,
+    Adj,
+    Adv,
+    Prep,
+    Conj,
+    Pronoun,
+    Particle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gender {
+    Masc,
+    Fem,
+    Neut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Number {
+    Sing,
+    Plur,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Case {
+    Nom,
+    Gen,
+    Dat,
+    Acc,
+    Inst,
+    Prep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tense {
+    Past,
+    Pres,
+    Fut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Agreement {
+    pub gender: Gender,
+    pub number: Number,
+    pub person: u8, // 1, 2, 3
+}
+
+impl Default for Agreement {
+    fn default() -> Self {
+        Self {
+            gender: Gender::Masc,
+            number: Number::Sing,
+            person: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MorphTarget {
+    pub case: Case,
+    pub number: Number,
+    pub gender: Gender,
+    pub tense: Tense,
+    pub person: u8,
+}
+
+impl Default for MorphTarget {
+    fn default() -> Self {
+        Self {
+            case: Case::Nom,
+            number: Number::Sing,
+            gender: Gender::Masc,
+            tense: Tense::Pres,
+            person: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    NpNom,
+    Vp,
+    NpAcc,
+    Pp,
+    Advp,
+    Definition,
+    End,
+}
+
+#[derive(Debug, Clone)]
+pub struct SlotAutomaton {
+    pub current: Slot,
+    pub pending_prep_case: Option<Case>,
+    pub agreement: Agreement,
+    pub steps: usize,
+}
+
+impl Default for SlotAutomaton {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SlotAutomaton {
+    pub fn new() -> Self {
+        Self {
+            current: Slot::NpNom,
+            pending_prep_case: None,
+            agreement: Agreement::default(),
+            steps: 0,
+        }
+    }
+
+    pub fn from_chunk_label(label: &str) -> Slot {
+        if label.starts_with("abstract_chunk_") {
+            let num: usize = label
+                .trim_start_matches("abstract_chunk_")
+                .parse()
+                .unwrap_or(0);
+            match num % 6 {
+                0 => Slot::NpNom,
+                1 => Slot::Vp,
+                2 => Slot::NpAcc,
+                3 => Slot::Pp,
+                4 => Slot::Advp,
+                _ => Slot::Definition,
+            }
+        } else {
+            Slot::NpNom
+        }
+    }
+
+    pub fn slot_fit(&self, pos: Pos) -> f32 {
+        match (self.current, pos) {
+            (Slot::NpNom, Pos::Noun | Pos::Pronoun | Pos::Adj) => 1.0,
+            (Slot::Vp, Pos::Verb | Pos::Adv) => 1.0,
+            (Slot::NpAcc, Pos::Noun | Pos::Pronoun | Pos::Adj) => 1.0,
+            (Slot::Pp, Pos::Prep) => 1.0,
+            (Slot::Pp, Pos::Noun | Pos::Adj) if self.pending_prep_case.is_some() => 1.0,
+            (Slot::Advp, Pos::Adv | Pos::Particle) => 1.0,
+            (Slot::Definition, Pos::Noun | Pos::Adj) => 0.9,
+            (_, Pos::Conj) => 0.5,
+            _ => 0.15,
+        }
+    }
+
+    pub fn target_for_pos(&self, pos: Pos) -> MorphTarget {
+        let case = if let Some(c) = self.pending_prep_case {
+            c
+        } else {
+            match self.current {
+                Slot::NpNom | Slot::Definition => Case::Nom,
+                Slot::NpAcc => Case::Acc,
+                Slot::Pp => Case::Prep,
+                _ => Case::Nom,
+            }
+        };
+        MorphTarget {
+            case,
+            number: self.agreement.number,
+            gender: self.agreement.gender,
+            tense: Tense::Pres,
+            person: self.agreement.person,
+        }
+    }
+
+    pub fn advance(&mut self, pos: Pos, lemma: &str, gender: Gender, number: Number) {
+        self.steps += 1;
+        if self.current == Slot::NpNom && matches!(pos, Pos::Noun | Pos::Pronoun) {
+            self.agreement.gender = gender;
+            self.agreement.number = number;
+            self.agreement.person = match lemma.to_lowercase().as_str() {
+                "я" => 1,
+                "ты" => 2,
+                "мы" => {
+                    self.agreement.number = Number::Plur;
+                    1
+                }
+                "вы" => {
+                    self.agreement.number = Number::Plur;
+                    2
+                }
+                "они" => {
+                    self.agreement.number = Number::Plur;
+                    3
+                }
+                _ => 3,
+            };
+        }
+
+        if pos == Pos::Prep {
+            self.pending_prep_case = Some(MorphEngine::prep_case(lemma));
+            self.current = Slot::Pp;
+            return;
+        }
+
+        if self.pending_prep_case.is_some() && matches!(pos, Pos::Noun | Pos::Pronoun) {
+            self.pending_prep_case = None;
+            self.current = Slot::Advp;
+            return;
+        }
+
+        self.current = match (self.current, pos) {
+            (Slot::NpNom, Pos::Noun | Pos::Pronoun) => Slot::Vp,
+            (Slot::NpNom, Pos::Adj) => Slot::NpNom,
+            (Slot::Vp, Pos::Verb) => Slot::NpAcc,
+            (Slot::Vp, Pos::Adv) => Slot::Vp,
+            (Slot::NpAcc, Pos::Noun | Pos::Pronoun) => Slot::Pp,
+            (Slot::NpAcc, Pos::Adj) => Slot::NpAcc,
+            (Slot::Pp, _) => Slot::Advp,
+            (Slot::Advp, _) => Slot::End,
+            (Slot::Definition, _) => Slot::End,
+            (Slot::End, _) => Slot::NpNom,
+            _ => Slot::Vp,
+        };
+    }
+}
+
+pub struct MorphEngine;
+
+impl MorphEngine {
+    pub fn prep_case(prep: &str) -> Case {
+        match prep.to_lowercase().as_str() {
+            "в" | "на" | "о" | "об" | "при" => Case::Prep,
+            "с" | "со" | "под" | "над" | "между" | "перед" => Case::Inst,
+            "к" | "ко" | "по" => Case::Dat,
+            "из" | "от" | "до" | "у" | "без" | "для" | "около" => Case::Gen,
+            "про" | "через" | "за" => Case::Acc,
+            _ => Case::Gen,
+        }
+    }
+
+    pub fn analyze(word: &str) -> (Pos, Gender, Number) {
+        let lower = word.trim().to_lowercase();
+        if lower.is_empty() {
+            return (Pos::Noun, Gender::Masc, Number::Sing);
+        }
+
+        match lower.as_str() {
+            "я" | "ты" | "он" | "она" | "оно" | "мы" | "вы" | "они" | "себя" | "это" | "то" => {
+                let g = if lower == "она" {
+                    Gender::Fem
+                } else if lower == "оно" || lower == "это" {
+                    Gender::Neut
+                } else {
+                    Gender::Masc
+                };
+                let n = if matches!(lower.as_str(), "мы" | "вы" | "они") {
+                    Number::Plur
+                } else {
+                    Number::Sing
+                };
+                return (Pos::Pronoun, g, n);
+            }
+            "в" | "на" | "с" | "со" | "из" | "для" | "о" | "об" | "к" | "ко" | "по" | "от"
+            | "до" | "у" | "без" | "под" | "над" | "через" | "про" | "при" => {
+                return (Pos::Prep, Gender::Masc, Number::Sing);
+            }
+            "и" | "а" | "но" | "или" | "что" | "чтобы" | "если" | "то" | "как" | "когда"
+            | "потому" => {
+                return (Pos::Conj, Gender::Masc, Number::Sing);
+            }
+            "не" | "ни" | "ли" | "бы" | "же" | "вот" | "да" | "нет" => {
+                return (Pos::Particle, Gender::Masc, Number::Sing);
+            }
+            _ => {}
+        }
+
+        if matches!(
+            lower.as_str(),
+            "память" | "сеть" | "часть" | "область" | "скорость" | "связь" | "мысль"
+        ) {
+            return (Pos::Noun, Gender::Fem, Number::Sing);
+        }
+
+        if lower.ends_with("ться")
+            || lower.ends_with("тись")
+            || lower.ends_with("ать")
+            || lower.ends_with("ять")
+            || lower.ends_with("еть")
+            || lower.ends_with("ить")
+            || lower.ends_with("уть")
+            || lower.ends_with("ыть")
+            || lower.ends_with("ет")
+            || lower.ends_with("ит")
+            || lower.ends_with("ут")
+            || lower.ends_with("ют")
+            || lower.ends_with("ает")
+            || lower.ends_with("яет")
+        {
+            return (Pos::Verb, Gender::Masc, Number::Sing);
+        }
+
+        if lower.ends_with("ый")
+            || lower.ends_with("ий")
+            || lower.ends_with("ой")
+            || lower.ends_with("ая")
+            || lower.ends_with("яя")
+            || lower.ends_with("ое")
+            || lower.ends_with("ее")
+        {
+            let g = if lower.ends_with("ая") || lower.ends_with("яя") {
+                Gender::Fem
+            } else if lower.ends_with("ое") || lower.ends_with("ее") {
+                Gender::Neut
+            } else {
+                Gender::Masc
+            };
+            return (Pos::Adj, g, Number::Sing);
+        }
+
+        if lower.ends_with("о") && lower.len() > 4 && !lower.ends_with("ство") && !lower.ends_with("ко") {
+            return (Pos::Adv, Gender::Neut, Number::Sing);
+        }
+
+        if lower.ends_with('а') || lower.ends_with('я') {
+            return (Pos::Noun, Gender::Fem, Number::Sing);
+        }
+        if lower.ends_with('о') || lower.ends_with('е') {
+            return (Pos::Noun, Gender::Neut, Number::Sing);
+        }
+        if lower.ends_with('ы') || lower.ends_with('и') {
+            return (Pos::Noun, Gender::Masc, Number::Plur);
+        }
+
+        (Pos::Noun, Gender::Masc, Number::Sing)
+    }
+
+    pub fn inflect(lemma: &str, pos: Pos, target: &MorphTarget) -> String {
+        let lower = lemma.trim().to_lowercase();
+        if lower.is_empty() {
+            return String::new();
+        }
+        match pos {
+            Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adv => lower,
+            Pos::Pronoun => Self::inflect_pronoun(&lower, target.case),
+            Pos::Noun => Self::inflect_noun(&lower, target),
+            Pos::Adj => Self::inflect_adj(&lower, target),
+            Pos::Verb => Self::inflect_verb(&lower, target),
+        }
+    }
+
+    fn inflect_pronoun(lemma: &str, case: Case) -> String {
+        match (lemma, case) {
+            ("я", Case::Nom) => "я".into(),
+            ("я", Case::Gen | Case::Acc) => "меня".into(),
+            ("я", Case::Dat | Case::Prep) => "мне".into(),
+            ("я", Case::Inst) => "мной".into(),
+            ("ты", Case::Nom) => "ты".into(),
+            ("ты", Case::Gen | Case::Acc) => "тебя".into(),
+            ("ты", Case::Dat | Case::Prep) => "тебе".into(),
+            ("ты", Case::Inst) => "тобой".into(),
+            ("он", Case::Nom) => "он".into(),
+            ("он", Case::Gen | Case::Acc) => "его".into(),
+            ("он", Case::Dat) => "ему".into(),
+            ("он", Case::Inst) => "им".into(),
+            ("он", Case::Prep) => "нём".into(),
+            ("она", Case::Nom) => "она".into(),
+            ("она", Case::Gen | Case::Acc) => "её".into(),
+            ("она", Case::Dat | Case::Prep) => "ей".into(),
+            ("она", Case::Inst) => "ей".into(),
+            ("мы", Case::Nom) => "мы".into(),
+            ("мы", Case::Gen | Case::Acc | Case::Prep) => "нас".into(),
+            ("мы", Case::Dat) => "нам".into(),
+            ("мы", Case::Inst) => "нами".into(),
+            _ => lemma.to_string(),
+        }
+    }
+
+    fn inflect_noun(lemma: &str, target: &MorphTarget) -> String {
+        if target.number == Number::Plur {
+            if target.case == Case::Nom || target.case == Case::Acc {
+                if lemma.ends_with('а') {
+                    return format!("{}ы", &lemma[..lemma.len() - 'а'.len_utf8()]);
+                } else if lemma.ends_with('я') {
+                    return format!("{}и", &lemma[..lemma.len() - 'я'.len_utf8()]);
+                } else if lemma.ends_with('о') {
+                    return format!("{}а", &lemma[..lemma.len() - 'о'.len_utf8()]);
+                } else if !lemma.ends_with('ы') && !lemma.ends_with('и') {
+                    return format!("{}ы", lemma);
+                }
+            }
+            return lemma.to_string();
+        }
+
+        if lemma.ends_with('а') {
+            let stem = &lemma[..lemma.len() - 'а'.len_utf8()];
+            return match target.case {
+                Case::Nom => lemma.to_string(),
+                Case::Gen => format!("{}ы", stem),
+                Case::Dat | Case::Prep => format!("{}е", stem),
+                Case::Acc => format!("{}у", stem),
+                Case::Inst => format!("{}ой", stem),
+            };
+        }
+        if lemma.ends_with('я') {
+            let stem = &lemma[..lemma.len() - 'я'.len_utf8()];
+            return match target.case {
+                Case::Nom => lemma.to_string(),
+                Case::Gen => format!("{}и", stem),
+                Case::Dat | Case::Prep => format!("{}е", stem),
+                Case::Acc => format!("{}ю", stem),
+                Case::Inst => format!("{}ей", stem),
+            };
+        }
+        if lemma.ends_with('о') {
+            let stem = &lemma[..lemma.len() - 'о'.len_utf8()];
+            return match target.case {
+                Case::Nom | Case::Acc => lemma.to_string(),
+                Case::Gen => format!("{}а", stem),
+                Case::Dat => format!("{}у", stem),
+                Case::Inst => format!("{}ом", stem),
+                Case::Prep => format!("{}е", stem),
+            };
+        }
+        if lemma.ends_with('е') {
+            let stem = &lemma[..lemma.len() - 'е'.len_utf8()];
+            return match target.case {
+                Case::Nom | Case::Acc => lemma.to_string(),
+                Case::Gen => format!("{}я", stem),
+                Case::Dat => format!("{}ю", stem),
+                Case::Inst => format!("{}ем", stem),
+                Case::Prep => format!("{}е", stem),
+            };
+        }
+
+        if lemma.ends_with('ь') {
+            let stem = &lemma[..lemma.len() - 'ь'.len_utf8()];
+            return match target.case {
+                Case::Nom | Case::Acc => lemma.to_string(),
+                Case::Gen | Case::Dat | Case::Prep => format!("{}и", stem),
+                Case::Inst => format!("{}ю", lemma),
+            };
+        }
+
+        // Мужской род на согласный
+        match target.case {
+            Case::Nom | Case::Acc => lemma.to_string(),
+            Case::Gen => format!("{}а", lemma),
+            Case::Dat => format!("{}у", lemma),
+            Case::Inst => format!("{}ом", lemma),
+            Case::Prep => format!("{}е", lemma),
+        }
+    }
+
+    fn inflect_adj(lemma: &str, target: &MorphTarget) -> String {
+        let stem = if lemma.ends_with("ый")
+            || lemma.ends_with("ий")
+            || lemma.ends_with("ой")
+            || lemma.ends_with("ая")
+            || lemma.ends_with("яя")
+            || lemma.ends_with("ое")
+            || lemma.ends_with("ее")
+        {
+            let mut chars = lemma.chars();
+            chars.next_back();
+            chars.next_back();
+            chars.as_str()
+        } else {
+            return lemma.to_string();
+        };
+
+        if target.number == Number::Plur {
+            return match target.case {
+                Case::Nom | Case::Acc => format!("{}ые", stem),
+                Case::Gen | Case::Prep => format!("{}ых", stem),
+                Case::Dat => format!("{}ым", stem),
+                Case::Inst => format!("{}ыми", stem),
+            };
+        }
+
+        match target.gender {
+            Gender::Fem => match target.case {
+                Case::Nom => format!("{}ая", stem),
+                Case::Acc => format!("{}ую", stem),
+                Case::Gen | Case::Dat | Case::Inst | Case::Prep => format!("{}ой", stem),
+            },
+            Gender::Neut => match target.case {
+                Case::Nom | Case::Acc => format!("{}ое", stem),
+                Case::Gen => format!("{}ого", stem),
+                Case::Dat => format!("{}ому", stem),
+                Case::Inst => format!("{}ым", stem),
+                Case::Prep => format!("{}ом", stem),
+            },
+            Gender::Masc => match target.case {
+                Case::Nom | Case::Acc => format!("{}ый", stem),
+                Case::Gen => format!("{}ого", stem),
+                Case::Dat => format!("{}ому", stem),
+                Case::Inst => format!("{}ым", stem),
+                Case::Prep => format!("{}ом", stem),
+            },
+        }
+    }
+
+    fn inflect_verb(lemma: &str, target: &MorphTarget) -> String {
+        let is_inf_it = lemma.ends_with("ить");
+        let is_inf_at = lemma.ends_with("ать") || lemma.ends_with("ять") || lemma.ends_with("еть");
+        if !is_inf_it && !is_inf_at {
+            return lemma.to_string();
+        }
+
+        let mut chars = lemma.chars();
+        chars.next_back(); // ь
+        chars.next_back(); // т
+        let stem_with_vowel = chars.as_str(); // e.g. "дела", "говор" -> wait: "говори"
+        let mut chars2 = stem_with_vowel.chars();
+        chars2.next_back();
+        let stem = chars2.as_str();
+
+        if target.tense == Tense::Past {
+            return match (target.number, target.gender) {
+                (Number::Plur, _) => format!("{}ли", stem_with_vowel),
+                (Number::Sing, Gender::Fem) => format!("{}ла", stem_with_vowel),
+                (Number::Sing, Gender::Neut) => format!("{}ло", stem_with_vowel),
+                (Number::Sing, Gender::Masc) => format!("{}л", stem_with_vowel),
+            };
+        }
+
+        if is_inf_it {
+            match (target.number, target.person) {
+                (Number::Sing, 1) => format!("{}ю", stem),
+                (Number::Sing, 2) => format!("{}ишь", stem),
+                (Number::Sing, _) => format!("{}ит", stem),
+                (Number::Plur, 1) => format!("{}им", stem),
+                (Number::Plur, 2) => format!("{}ите", stem),
+                (Number::Plur, _) => format!("{}ят", stem),
+            }
+        } else {
+            match (target.number, target.person) {
+                (Number::Sing, 1) => format!("{}ю", stem_with_vowel),
+                (Number::Sing, 2) => format!("{}ешь", stem_with_vowel),
+                (Number::Sing, _) => format!("{}ет", stem_with_vowel),
+                (Number::Plur, 1) => format!("{}ем", stem_with_vowel),
+                (Number::Plur, 2) => format!("{}ете", stem_with_vowel),
+                (Number::Plur, _) => format!("{}ют", stem_with_vowel),
+            }
+        }
+    }
+
+    pub fn realize_phrase(words: &[&str]) -> String {
+        let mut automaton = SlotAutomaton::new();
+        let mut out = Vec::with_capacity(words.len());
+
+        for &w in words {
+            let (pos, gender, number) = Self::analyze(w);
+            let target = automaton.target_for_pos(pos);
+            let inflected = Self::inflect(w, pos, &target);
+            if !inflected.is_empty() {
+                out.push(inflected);
+            }
+            automaton.advance(pos, w, gender, number);
+        }
+
+        let mut joined = out.join(" ");
+        if let Some(first) = joined.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        // Капитализация первой кириллической буквы
+        let mut chars = joined.chars();
+        if let Some(first_c) = chars.next() {
+            let rest: String = chars.collect();
+            joined = format!("{}{}", first_c.to_uppercase(), rest);
+        }
+        if !joined.is_empty() && !joined.ends_with('.') && !joined.ends_with('!') && !joined.ends_with('?') {
+            joined.push('.');
+        }
+        joined
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_noun_and_adj_inflection() {
+        let target_fem_acc = MorphTarget {
+            case: Case::Acc,
+            number: Number::Sing,
+            gender: Gender::Fem,
+            tense: Tense::Pres,
+            person: 3,
+        };
+        assert_eq!(MorphEngine::inflect("система", Pos::Noun, &target_fem_acc), "систему");
+        assert_eq!(MorphEngine::inflect("новый", Pos::Adj, &target_fem_acc), "новую");
+
+        let target_masc_prep = MorphTarget {
+            case: Case::Prep,
+            number: Number::Sing,
+            gender: Gender::Masc,
+            tense: Tense::Pres,
+            person: 3,
+        };
+        assert_eq!(MorphEngine::inflect("код", Pos::Noun, &target_masc_prep), "коде");
+    }
+
+    #[test]
+    fn test_verb_conjugation_and_agreement() {
+        let target_1sg = MorphTarget {
+            case: Case::Nom,
+            number: Number::Sing,
+            gender: Gender::Masc,
+            tense: Tense::Pres,
+            person: 1,
+        };
+        assert_eq!(MorphEngine::inflect("делать", Pos::Verb, &target_1sg), "делаю");
+        assert_eq!(MorphEngine::inflect("говорить", Pos::Verb, &target_1sg), "говорю");
+
+        let target_past_fem = MorphTarget {
+            case: Case::Nom,
+            number: Number::Sing,
+            gender: Gender::Fem,
+            tense: Tense::Past,
+            person: 3,
+        };
+        assert_eq!(MorphEngine::inflect("создать", Pos::Verb, &target_past_fem), "создала");
+    }
+
+    #[test]
+    fn test_realize_phrase_without_phr_templates() {
+        let phrase = MorphEngine::realize_phrase(&["я", "делать", "новый", "система"]);
+        assert_eq!(phrase, "Я делаю новый систему.");
+
+        let phrase_prep = MorphEngine::realize_phrase(&["система", "работать", "в", "память"]);
+        assert_eq!(phrase_prep, "Система работает в памяти.");
+    }
+}

@@ -1,10 +1,93 @@
 ﻿use crate::cortex::BrainSystem;
-use crate::env;
 use crate::io::concept_codec::ConceptCodec;
-use crate::io::text_stream::{TextStreamCodec, VOCAB_SIZE};
+use crate::io::text_stream::TextStreamCodec;
+use crate::lang::{MorphEngine, SlotAutomaton};
 use crate::types::sample_top_k_with_scores;
 use crate::viz::server::TelemetryServer;
-use rand::Rng;
+use std::collections::HashSet;
+
+#[derive(Debug, Clone)]
+pub struct DecodeState {
+    pub concepts: Vec<String>,
+    pub used_lemmas: HashSet<String>,
+    pub automaton: SlotAutomaton,
+    pub fatigue_acc: f32,
+    pub score: f32,
+}
+
+impl DecodeState {
+    pub fn new() -> Self {
+        Self {
+            concepts: Vec::new(),
+            used_lemmas: HashSet::new(),
+            automaton: SlotAutomaton::new(),
+            fatigue_acc: 0.0,
+            score: 0.0,
+        }
+    }
+}
+
+/// Стохастический Beam Search по активным концептам и чанкам с морфологическим согласованием.
+pub fn beam_search_morph_decode(
+    candidates: &[(String, f32, f32, f32)], // (lemma, activation, w_eff, fatigue)
+    max_len: usize,
+    temperature: f32,
+) -> (Vec<String>, String) {
+    if candidates.is_empty() {
+        return (vec!["pona".to_string()], "Я готов помочь.".to_string());
+    }
+
+    let beam_width = 6usize;
+    let limit = max_len.min(24).max(1);
+    let alpha = 1.0f32;
+    let beta = 0.8f32;
+    let gamma = 0.6f32;
+    let delta = 0.5f32;
+
+    let mut beams = vec![DecodeState::new()];
+
+    for _step in 0..limit {
+        let mut next_candidates: Vec<(DecodeState, f32)> = Vec::new();
+        for beam in &beams {
+            for (lemma, activation, w_eff, fatigue) in candidates {
+                let (pos, gender, number) = MorphEngine::analyze(lemma);
+                let slot_fit = beam.automaton.slot_fit(pos);
+                let rep_penalty = if beam.used_lemmas.contains(lemma) { 2.5 } else { 0.0 };
+                let step_score = alpha * activation + beta * w_eff + gamma * slot_fit
+                    - delta * (fatigue + beam.fatigue_acc * 0.1)
+                    - rep_penalty;
+
+                let mut nb = beam.clone();
+                nb.concepts.push(lemma.clone());
+                nb.used_lemmas.insert(lemma.clone());
+                nb.fatigue_acc += *fatigue;
+                nb.score += step_score;
+                nb.automaton.advance(pos, lemma, gender, number);
+                let total = nb.score;
+                next_candidates.push((nb, total));
+            }
+        }
+        if next_candidates.is_empty() {
+            break;
+        }
+        beams = sample_top_k_with_scores(next_candidates, beam_width * 2, temperature, beam_width)
+            .into_iter()
+            .map(|(b, _)| b)
+            .collect();
+    }
+
+    let best = beams
+        .into_iter()
+        .max_by(|a, b| a.score.partial_cmp(&b.score).unwrap_or(std::cmp::Ordering::Equal))
+        .unwrap_or_else(DecodeState::new);
+
+    if best.concepts.is_empty() {
+        return (vec!["pona".to_string()], "Я готов помочь.".to_string());
+    }
+    let refs: Vec<&str> = best.concepts.iter().map(|s| s.as_str()).collect();
+    let realized = MorphEngine::realize_phrase(&refs);
+    (best.concepts, realized)
+}
 
 impl BrainSystem {
     pub fn generate_text(

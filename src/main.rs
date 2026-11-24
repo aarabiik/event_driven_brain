@@ -6,6 +6,7 @@ mod core;
 mod cortex;
 mod env;
 mod io;
+mod lang;
 mod memory;
 mod modules;
 mod motor;
