@@ -1,0 +1,70 @@
+{
+  "source": "mega_mind.bin",
+  "load_ms": 89.46,
+  "active_neurons": 5924,
+  "active_synapses": 6440,
+  "ram_mb": 13.30,
+  "tests_status": "30/30 passed",
+  "results": [
+    {
+      "prompt": "Привет",
+      "response": "Время я.",
+      "chain": ["tenpo", "ilo_sona", "li"],
+      "latency_ms": 207.15
+    },
+    {
+      "prompt": "как дела",
+      "response": "Я тебя чувствую почему создаю.",
+      "chain": ["mi", "sina", "pilin", "seme", "pali"],
+      "latency_ms": 395.10
+    },
+    {
+      "prompt": "что ты умеешь",
+      "response": "Хорошо в я говорит и помнит.",
+      "chain": ["pona", "lon", "ilo_sona", "toki", "awen"],
+      "latency_ms": 442.22
+    },
+    {
+      "prompt": "кто ты и как ты думаешь?",
+      "response": "Привет! Тебя энергия ищешь.",
+      "chain": ["toki_pona", "sina", "kon", "wawa", "alasa"],
+      "latency_ms": 707.71
+    },
+    {
+      "prompt": "почему сон помогает придумывать идеи?",
+      "response": "Я и отдыхаю хорошо.",
+      "chain": ["mi", "en", "lape", "pi", "pona"],
+      "latency_ms": 591.16
+    },
+    {
+      "prompt": "напиши Two Sum на Rust",
+      "response": "Цикл последовательно обрабатывает каждый элемент коллекции функция я реализую алгоритм Two Sum через хэш-таблицу на Rust хэш-таблица возврат.",
+      "chain": ["lang_rust", "ast_for", "lang_cpp", "ast_fn", "ast_two_sum", "ast_map", "ast_ret"],
+      "latency_ms": 1107.42
+    },
+    {
+      "prompt": "напиши бинарный поиск на Python",
+      "response": "Давай разберёмся:цикл `while` повторяет блок кода, пока заданное условие остаётся истинным, и Python — интерпретируемый язык с динамической типизацией и чистым синтаксисом на отступах, отличный для быстрого прототипирования и скриптов, так что можешь смело проверять меня на любой задаче или научить чему-то новому.",
+      "chain": ["phr_start_davay_razberemsya", "phr_pred_sem_while", "lang_python", "phr_pred_lang_python_info", "phr_end_prover_na_dele"],
+      "latency_ms": 911.76
+    },
+    {
+      "prompt": "ты умеешь писать на пайтоне?",
+      "response": "Я понимает говорит и помнит.",
+      "chain": ["ilo_sona", "sona", "li", "toki", "awen"],
+      "latency_ms": 800.26
+    },
+    {
+      "prompt": "напиши функцию факториала на C++",
+      "response": "Давай разберёмся:функция инкапсулирует повторяемую логику, принимает параметры и возвращает результат, а также C++ — высокопроизводительный компилируемый язык с прямым управлением памятью, указателями и шаблонами,.",
+      "chain": ["phr_start_davay_razberemsya", "phr_pred_sem_fn", "code_async", "lang_cpp", "phr_pred_lang_cpp_info"],
+      "latency_ms": 752.55
+    },
+    {
+      "prompt": "что такое STDP и консолидация?",
+      "response": "Создаёшь тебя человек и крылатый лайнер.",
+      "chain": ["pali", "sina", "jan", "en", "tawa_samolet"],
+      "latency_ms": 537.96
+    }
+  ]
+}
