@@ -2,9 +2,10 @@ use std::path::Path;
 use std::time::Instant;
 
 use event_driven_brain::core::event_bus::EventBus;
-use event_driven_brain::cortex::BrainSystem;
+use event_driven_brain::cortex::{BrainSystem, VIRTUAL_POOL_SIZE};
 use event_driven_brain::io::concept_codec::ConceptCodec;
 use event_driven_brain::io::loader::BrainSnapshot;
+use event_driven_brain::kb::KnowledgeBase;
 use event_driven_brain::plasticity::awake::AwakePlasticityEngine;
 use event_driven_brain::plasticity::hippocampus::Hippocampus;
 use event_driven_brain::plasticity::sleep::SleepEngine;
@@ -54,6 +55,8 @@ fn main() {
         let b = BrainSystem {
             graph: snapshot.graph,
             csr,
+            virtual_slots: vec![None; VIRTUAL_POOL_SIZE],
+            kb: KnowledgeBase::load_or_starter("data/knowledge.ebk"),
             event_bus: EventBus::new(),
             modules: snapshot.modules,
             awake_engine: AwakePlasticityEngine::new(Default::default()),

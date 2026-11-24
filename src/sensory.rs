@@ -3,10 +3,26 @@ use crate::env;
 use crate::env::grid_puzzle::{Action, GridPuzzle};
 use crate::io::concept_codec::ConceptCodec;
 use crate::io::text_stream::TextStreamCodec;
+use crate::kb::KbHit;
 use crate::viz::server::{TelemetryServer, UiCommand};
 use tracing::info;
 
 impl BrainSystem {
+    /// Запрашивает top-16 релевантных фактов из KnowledgeBase и временно привязывает к virtual_slots.
+    pub fn inject_kb_facts(&mut self, query: &str) -> Vec<KbHit> {
+        self.clear_virtual_slots();
+        let hits = self.kb.query(query, 16);
+        for (i, hit) in hits.iter().enumerate() {
+            if i < self.virtual_slots.len() {
+                self.virtual_slots[i] = Some((hit.text.clone(), hit.kb_support));
+            }
+            if i < self.modules.associative_nodes.len() {
+                let assoc_node = self.modules.associative_nodes[i];
+                self.event_bus.inject_external_spike(assoc_node, hit.kb_support.max(0.3));
+            }
+        }
+        hits
+    }
     pub fn run_puzzle_episode(
         &mut self,
         env: &mut GridPuzzle,

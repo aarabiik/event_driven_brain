@@ -2,6 +2,7 @@ pub mod core;
 pub mod cortex;
 pub mod env;
 pub mod io;
+pub mod kb;
 pub mod lang;
 pub mod memory;
 pub mod modules;

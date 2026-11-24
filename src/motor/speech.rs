@@ -6,6 +6,23 @@ use crate::types::sample_top_k_with_scores;
 use crate::viz::server::TelemetryServer;
 use std::collections::HashSet;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfidenceLabel {
+    Fact,
+    Association,
+    Guess,
+}
+
+pub fn classify_confidence(kb_support: f32, active_count: usize) -> ConfidenceLabel {
+    if kb_support >= 0.45 {
+        ConfidenceLabel::Fact
+    } else if active_count >= 2 {
+        ConfidenceLabel::Association
+    } else {
+        ConfidenceLabel::Guess
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DecodeState {
     pub concepts: Vec<String>,

@@ -6,6 +6,7 @@ mod core;
 mod cortex;
 mod env;
 mod io;
+mod kb;
 mod lang;
 mod memory;
 mod modules;
@@ -234,6 +235,8 @@ mod tests {
         let mut brain = BrainSystem {
             graph: snapshot.graph,
             csr,
+            virtual_slots: vec![None; crate::cortex::VIRTUAL_POOL_SIZE],
+            kb: crate::kb::KnowledgeBase::load_or_starter("data/knowledge.ebk"),
             event_bus: EventBus::new(),
             modules: snapshot.modules,
             awake_engine: AwakePlasticityEngine::new(Default::default()),

@@ -2,6 +2,7 @@ use crate::core::event_bus::EventBus;
 use crate::core::graph::BrainGraph;
 use crate::io::concept_codec::ConceptCodec;
 use crate::io::text_stream::VOCAB_SIZE;
+use crate::kb::KnowledgeBase;
 use crate::modules::regions::BrainModules;
 use crate::plasticity::awake::{AwakePlasticityEngine, PlasticityConfig};
 use crate::plasticity::hippocampus::Hippocampus;
@@ -9,9 +10,13 @@ use crate::plasticity::sleep::{SleepConfig, SleepEngine};
 use crate::store::CsrGraph;
 use crate::viz::server::TelemetryServer;
 
+pub const VIRTUAL_POOL_SIZE: usize = 2048;
+
 pub struct BrainSystem {
     pub graph: BrainGraph,
     pub csr: CsrGraph,
+    pub virtual_slots: Vec<Option<(String, f32)>>,
+    pub kb: KnowledgeBase,
     pub event_bus: EventBus,
     pub modules: BrainModules,
     pub awake_engine: AwakePlasticityEngine,
@@ -41,6 +46,8 @@ impl BrainSystem {
         Self {
             graph,
             csr,
+            virtual_slots: vec![None; VIRTUAL_POOL_SIZE],
+            kb: KnowledgeBase::load_or_starter("data/knowledge.ebk"),
             event_bus,
             modules,
             awake_engine,
@@ -85,6 +92,8 @@ impl BrainSystem {
         Self {
             graph,
             csr,
+            virtual_slots: vec![None; VIRTUAL_POOL_SIZE],
+            kb: KnowledgeBase::load_or_starter("data/knowledge.ebk"),
             event_bus,
             modules,
             awake_engine,
@@ -139,6 +148,8 @@ impl BrainSystem {
         Self {
             graph,
             csr,
+            virtual_slots: vec![None; VIRTUAL_POOL_SIZE],
+            kb: KnowledgeBase::load_or_starter("data/knowledge.ebk"),
             event_bus,
             modules,
             awake_engine,
@@ -147,6 +158,12 @@ impl BrainSystem {
             recent_phrase_nodes: std::collections::VecDeque::with_capacity(16),
             last_response_nodes: Vec::new(),
             last_prompt_nodes: Vec::new(),
+        }
+    }
+
+    pub fn clear_virtual_slots(&mut self) {
+        for slot in &mut self.virtual_slots {
+            *slot = None;
         }
     }
 
