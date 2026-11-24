@@ -1,0 +1,1518 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Event-Driven Cognitive Brain // Live Cockpit & Concept Mind</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+        html, body {
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background-color: #07090e;
+            color: #d1d7e0;
+            font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Top HUD Bar */
+        header {
+            height: 48px;
+            background: rgba(13, 17, 23, 0.98);
+            border-bottom: 1px solid #30363d;
+            padding: 0 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.7);
+            z-index: 30;
+            flex-shrink: 0;
+        }
+
+        .title-block {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .core-logo {
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #00f0ff;
+            box-shadow: 0 0 12px #00f0ff, 0 0 24px #00f0ff;
+            animation: pulse-logo 2s infinite ease-in-out;
+        }
+        @keyframes pulse-logo {
+            0%, 100% { transform: scale(1); opacity: 0.9; }
+            50% { transform: scale(1.3); opacity: 1; filter: drop-shadow(0 0 8px #00ff88); }
+        }
+        .title-text {
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            color: #f0f6fc;
+            text-transform: uppercase;
+        }
+
+        /* Metrics Bar */
+        .metrics-bar {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            font-size: 11px;
+            flex-wrap: wrap;
+        }
+        .metric-badge {
+            background: rgba(22, 27, 34, 0.85);
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            padding: 3px 7px;
+            display: flex;
+            gap: 5px;
+            align-items: center;
+        }
+        .metric-label {
+            color: #8b949e;
+            text-transform: uppercase;
+            font-size: 10px;
+        }
+        .metric-val {
+            font-weight: 700;
+            color: #58a6ff;
+        }
+        .phase-badge {
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 4px;
+            border: 1px solid #00f0ff;
+            color: #00f0ff;
+            background: rgba(0, 240, 255, 0.1);
+            text-shadow: 0 0 8px rgba(0, 240, 255, 0.6);
+            transition: all 0.3s ease;
+            font-size: 10px;
+        }
+        .phase-sleep {
+            border-color: #ffaa00 !important;
+            color: #ffaa00 !important;
+            background: rgba(255, 170, 0, 0.15) !important;
+            text-shadow: 0 0 10px rgba(255, 170, 0, 0.8) !important;
+        }
+        .phase-dream {
+            border-color: #bc8cff !important;
+            color: #bc8cff !important;
+            background: rgba(188, 140, 255, 0.15) !important;
+            text-shadow: 0 0 10px rgba(188, 140, 255, 0.8) !important;
+        }
+
+        /* Connection Status Badge */
+        #ws-status {
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-weight: 700;
+            font-size: 10px;
+            letter-spacing: 1px;
+            transition: all 0.3s ease;
+        }
+        .ws-connected {
+            background: rgba(0, 255, 136, 0.15);
+            border: 1px solid #00ff88;
+            color: #00ff88;
+            box-shadow: 0 0 10px rgba(0, 255, 136, 0.3);
+        }
+        .ws-disconnected {
+            background: rgba(248, 81, 73, 0.15);
+            border: 1px solid #f85149;
+            color: #f85149;
+            box-shadow: 0 0 10px rgba(248, 81, 73, 0.3);
+            animation: blink 1s infinite alternate;
+        }
+        @keyframes blink {
+            from { opacity: 0.6; }
+            to { opacity: 1.0; }
+        }
+
+        /* 2-Column Full Screen Layout */
+        #workspace {
+            display: flex;
+            flex-direction: row;
+            width: 100vw;
+            height: calc(100vh - 48px);
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* Left Canvas Column */
+        #main-container {
+            flex: 1;
+            min-width: 0;
+            height: 100%;
+            position: relative;
+            overflow: hidden;
+            background: #07090e;
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* Regional Overlay Labels */
+        .region-tag {
+            position: absolute;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: rgba(139, 148, 158, 0.5);
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        /* Floating Interactive Controls in Canvas */
+        #controls-panel {
+            position: absolute;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(13, 17, 23, 0.92);
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 8px 16px;
+            display: flex;
+            gap: 14px;
+            align-items: center;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.8);
+            backdrop-filter: blur(10px);
+            z-index: 10;
+        }
+
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 11px;
+        }
+
+        button.cyber-btn {
+            background: linear-gradient(135deg, rgba(0, 240, 255, 0.15), rgba(0, 240, 255, 0.05));
+            border: 1px solid #00f0ff;
+            color: #00f0ff;
+            font-family: inherit;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 5px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: all 0.2s ease;
+            box-shadow: 0 0 10px rgba(0, 240, 255, 0.2);
+        }
+        button.cyber-btn:hover {
+            background: rgba(0, 240, 255, 0.3);
+            box-shadow: 0 0 16px rgba(0, 240, 255, 0.5);
+            transform: translateY(-1px);
+        }
+        button.cyber-btn:active {
+            transform: translateY(1px);
+        }
+        button.btn-sleep {
+            border-color: #ffaa00;
+            color: #ffaa00;
+            box-shadow: 0 0 10px rgba(255, 170, 0, 0.2);
+        }
+        button.btn-sleep:hover {
+            background: rgba(255, 170, 0, 0.3);
+            box-shadow: 0 0 16px rgba(255, 170, 0, 0.5);
+        }
+        button.btn-save {
+            border-color: #bc8cff;
+            color: #bc8cff;
+            box-shadow: 0 0 10px rgba(188, 140, 255, 0.2);
+        }
+        button.btn-save:hover {
+            background: rgba(188, 140, 255, 0.3);
+            box-shadow: 0 0 16px rgba(188, 140, 255, 0.5);
+        }
+
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 80px;
+            height: 4px;
+            background: #30363d;
+            border-radius: 2px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #ffaa00;
+            cursor: pointer;
+            box-shadow: 0 0 8px #ffaa00;
+        }
+
+        /* Right Fixed Column: Cognitive Console & Chat */
+        #sidebar {
+            width: 420px;
+            min-width: 420px;
+            max-width: 420px;
+            flex-shrink: 0;
+            height: 100%;
+            background: #0d1117;
+            border-left: 1px solid #30363d;
+            display: flex;
+            flex-direction: column;
+            box-shadow: -6px 0 30px rgba(0, 0, 0, 0.8);
+            z-index: 20;
+            position: relative;
+        }
+
+        .sidebar-header {
+            padding: 10px 14px;
+            border-bottom: 1px solid #30363d;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(22, 27, 34, 0.9);
+            flex-shrink: 0;
+        }
+        .sidebar-title {
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            color: #58a6ff;
+            text-transform: uppercase;
+        }
+
+        /* Controls in Sidebar */
+        .sidebar-actions {
+            padding: 8px 12px;
+            border-bottom: 1px solid #21262d;
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            justify-content: space-between;
+            background: rgba(13, 17, 23, 0.85);
+            flex-shrink: 0;
+        }
+
+        .noise-control {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 10px;
+            color: #8b949e;
+        }
+
+        /* Dialogue History & Insight Flow */
+        #chat-history {
+            flex: 1;
+            padding: 12px 14px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            font-size: 11px;
+            line-height: 1.5;
+            user-select: text;
+        }
+        .chat-msg {
+            padding: 10px 12px;
+            border-radius: 6px;
+            max-width: 98%;
+            word-break: break-word;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .chat-msg.user {
+            align-self: flex-end;
+            background: rgba(0, 240, 255, 0.08);
+            border: 1px solid rgba(0, 240, 255, 0.35);
+            color: #f0f6fc;
+        }
+        .chat-msg.brain {
+            align-self: flex-start;
+            background: rgba(33, 38, 45, 0.9);
+            border: 1px solid #30363d;
+            color: #7ee787;
+        }
+        .chat-msg.system {
+            align-self: center;
+            background: rgba(22, 27, 34, 0.6);
+            border: 1px solid #21262d;
+            color: #8b949e;
+            font-size: 10px;
+            padding: 6px 10px;
+        }
+
+        /* Golden Insight Badge */
+        .insight-badge {
+            align-self: center;
+            background: linear-gradient(135deg, rgba(255, 170, 0, 0.20), rgba(255, 170, 0, 0.05));
+            border: 1px solid #ffaa00;
+            color: #ffaa00;
+            border-radius: 6px;
+            padding: 8px 12px;
+            font-size: 11px;
+            font-weight: 700;
+            box-shadow: 0 0 16px rgba(255, 170, 0, 0.35);
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            animation: glow-insight 2s infinite alternate;
+        }
+        @keyframes glow-insight {
+            from { box-shadow: 0 0 8px rgba(255, 170, 0, 0.2); }
+            to { box-shadow: 0 0 18px rgba(255, 170, 0, 0.5); }
+        }
+
+        .concept-layer {
+            font-size: 10px;
+            color: #00f0ff;
+            background: rgba(0, 240, 255, 0.08);
+            padding: 2px 6px;
+            border-radius: 3px;
+            display: inline-block;
+            margin-top: 2px;
+        }
+        .ru-layer {
+            font-size: 11px;
+            color: #e6edf3;
+            margin-top: 2px;
+            font-weight: 600;
+        }
+        /* Code Blocks & Syntax Rendering */
+        .code-container {
+            background: #0d1117;
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            border-radius: 6px;
+            margin: 8px 0;
+            overflow: hidden;
+            font-family: 'Consolas', 'Fira Code', 'Cascadia Code', monospace;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+        }
+        .code-header {
+            background: rgba(56, 189, 248, 0.12);
+            color: #38bdf8;
+            font-size: 10px;
+            font-weight: 700;
+            padding: 4px 10px;
+            letter-spacing: 1px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(56, 189, 248, 0.2);
+            text-transform: uppercase;
+        }
+        .code-container pre {
+            margin: 0;
+            padding: 10px 12px;
+            overflow-x: auto;
+            font-size: 11px;
+            line-height: 1.45;
+            color: #e6edf3;
+            background: transparent;
+        }
+        .code-container code {
+            font-family: inherit;
+            color: #7ee787;
+        }
+
+        /* Transparent Telemetry Card */
+        .telemetry-card {
+            margin-top: 8px;
+            background: rgba(22, 27, 34, 0.85);
+            border: 1px solid rgba(88, 166, 255, 0.35);
+            border-left: 3px solid #58a6ff;
+            border-radius: 4px;
+            padding: 8px 10px;
+            font-size: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        }
+        .telemetry-card-header {
+            color: #58a6ff;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            font-size: 10px;
+            margin-bottom: 2px;
+        }
+        .telemetry-line {
+            line-height: 1.4;
+            color: #c9d1d9;
+        }
+        .telemetry-line b {
+            color: #ffaa00;
+        }
+        .telemetry-line code {
+            color: #7ee787;
+            font-family: monospace;
+            background: rgba(126, 231, 135, 0.08);
+            padding: 1px 4px;
+            border-radius: 3px;
+        }
+        .telemetry-line .source-tag {
+            color: #bc8cff;
+            font-weight: 600;
+        }
+
+        .msg-meta {
+            font-size: 9px;
+            color: #8b949e;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .feedback-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 8px;
+        }
+        .feedback-btn {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            color: #c9d1d9;
+            border-radius: 4px;
+            padding: 4px 9px;
+            font-size: 10px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .feedback-btn:hover {
+            background: rgba(255, 255, 255, 0.12);
+            border-color: rgba(255, 255, 255, 0.3);
+        }
+        .feedback-btn.like-btn:hover {
+            color: #3fb950;
+            border-color: #3fb950;
+            background: rgba(63, 185, 80, 0.15);
+        }
+        .feedback-btn.dislike-btn:hover {
+            color: #f85149;
+            border-color: #f85149;
+            background: rgba(248, 81, 73, 0.15);
+        }
+        .feedback-btn:disabled {
+            opacity: 0.6;
+            cursor: default;
+            pointer-events: none;
+        }
+
+        /* Chat Input Area */
+        .chat-input-box {
+            padding: 10px 14px;
+            border-top: 1px solid #30363d;
+            background: rgba(13, 17, 23, 0.98);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+        .chat-options {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 10px;
+            color: #8b949e;
+        }
+        .chat-options label {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+        }
+        .chat-input-row {
+            display: flex;
+            gap: 8px;
+        }
+        .chat-textarea {
+            flex: 1;
+            background: #090d13;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            padding: 8px 10px;
+            color: #f0f6fc;
+            font-family: inherit;
+            font-size: 11px;
+            resize: none;
+            height: 38px;
+            outline: none;
+            transition: border-color 0.2s;
+            user-select: text;
+        }
+        .chat-textarea:focus {
+            border-color: #00f0ff;
+            box-shadow: 0 0 10px rgba(0, 240, 255, 0.3);
+        }
+
+        /* Mini Log Drawer in Left Bottom */
+        #log-panel {
+            position: absolute;
+            bottom: 16px;
+            left: 16px;
+            width: 260px;
+            max-height: 140px;
+            background: rgba(13, 17, 23, 0.85);
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 6px 8px;
+            font-size: 9px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            backdrop-filter: blur(8px);
+            z-index: 10;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+            pointer-events: auto;
+        }
+        .log-entry {
+            line-height: 1.3;
+            color: #8b949e;
+        }
+        .log-entry.fire { color: #00f0ff; }
+        .log-entry.chunk { color: #ffaa00; font-weight: 700; }
+        .log-entry.prune { color: #f85149; }
+        .log-entry.reward { color: #00ff88; }
+    </style>
+</head>
+<body>
+
+    <!-- Header Navigation & Global State Bar -->
+    <header>
+        <div class="title-block">
+            <div class="core-logo"></div>
+            <div class="title-text">Event-Driven Brain // Concept Cockpit</div>
+        </div>
+
+        <div class="metrics-bar">
+            <div id="badge-phase" class="phase-badge">AWAKE</div>
+            <div class="metric-badge">
+                <span class="metric-label">Tick:</span>
+                <span id="stat-tick" class="metric-val">0</span>
+            </div>
+            <div class="metric-badge">
+                <span class="metric-label">Dopamine:</span>
+                <span id="stat-dopamine" class="metric-val">100%</span>
+            </div>
+            <div class="metric-badge">
+                <span class="metric-label">Chaos/Noise:</span>
+                <span id="stat-noise" class="metric-val">0.05</span>
+            </div>
+            <div class="metric-badge">
+                <span class="metric-label">L1 Chunks:</span>
+                <span id="stat-l1" class="metric-val" style="color: #00f0ff;">0</span>
+            </div>
+            <div class="metric-badge">
+                <span class="metric-label">L2+ Chunks:</span>
+                <span id="stat-l2" class="metric-val" style="color: #ffaa00;">0</span>
+            </div>
+            <div class="metric-badge">
+                <span class="metric-label">Synapses:</span>
+                <span id="stat-synapses" class="metric-val">0</span>
+            </div>
+        </div>
+
+        <div id="ws-status" class="ws-disconnected">CONNECTING...</div>
+    </header>
+
+    <!-- 2-Column Workspace -->
+    <div id="workspace">
+        <!-- Left: Neural Graph Canvas Viewport -->
+        <div id="main-container">
+            <div class="region-tag" style="top: 20px; left: 30px;">// Sensory Cortex (Unicode Sparse Triads)</div>
+            <div class="region-tag" style="top: 20px; left: 50%; transform: translateX(-50%);">// Associative Core & Insight Bridges</div>
+            <div class="region-tag" style="top: 20px; right: 30px;">// Motor Cortex (Predictive Output)</div>
+
+            <canvas id="brainCanvas"></canvas>
+
+            <!-- Mini Telemetry Drawer -->
+            <div id="log-panel">
+                <div class="log-entry" style="color: #f0f6fc; font-weight: 700; border-bottom: 1px solid #21262d; padding-bottom: 2px;">TELEMETRY STREAM</div>
+                <div class="log-entry">// Ready. Waiting for signals...</div>
+            </div>
+
+            <!-- Bottom Floating Quick Controls -->
+            <div id="controls-panel">
+                <div class="control-group">
+                    <button id="btn-quick-sleep" class="cyber-btn btn-sleep">Sleep Consolidation</button>
+                </div>
+                <div class="control-group" style="border-left: 1px solid #30363d; padding-left: 12px;">
+                    <label for="noiseSlider" style="color: #8b949e;">Noise:</label>
+                    <input type="range" id="noiseSlider" min="0" max="1" step="0.05" value="0.05">
+                    <span id="noiseDisplay" style="color: #ffaa00; width: 30px; font-weight: 700;">0.05</span>
+                </div>
+                <div class="control-group" style="border-left: 1px solid #30363d; padding-left: 12px;">
+                    <button id="btn-save-quick" class="cyber-btn btn-save">Save Snapshot</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: Always Visible Cognitive Console & Dialogue Pane -->
+        <div id="sidebar">
+            <div class="sidebar-header">
+                <div class="sidebar-title">Cognitive Console & Translator</div>
+                <div style="font-size: 10px; color: #7ee787;">Concept Lang Active</div>
+            </div>
+
+            <div class="sidebar-actions">
+                <button id="btn-sleep-side" class="cyber-btn btn-sleep" style="font-size: 10px; padding: 4px 8px;">Trigger Sleep</button>
+                <button id="btn-dream-toggle" class="cyber-btn" style="font-size: 10px; padding: 4px 8px; border-color: #bc8cff; color: #bc8cff;">Dreaming: OFF</button>
+                <button id="btn-save-side" class="cyber-btn btn-save" style="font-size: 10px; padding: 4px 8px;">Save Memory</button>
+            </div>
+
+            <div id="chat-history">
+                <div class="chat-msg system">
+                    🧠 <b>Concept Mind Initialized.</b><br>
+                    Пишите на русском или Concept Lang. При обнаружении незнакомых комбинаций мозг активирует <i>Awake Insight Loop</i> для поиска связующих мостов.
+                </div>
+            </div>
+
+            <div class="chat-input-box">
+                <div class="chat-options">
+                    <label>
+                        <input type="checkbox" id="check-online-learn" checked>
+                        <span>Online Learning (STDP)</span>
+                    </label>
+                    <label>
+                        <input type="checkbox" id="check-dream-auto">
+                        <span>Autonomous Dreaming</span>
+                    </label>
+                </div>
+                <div class="chat-input-row">
+                    <textarea id="chat-input" class="chat-textarea" placeholder="Сообщение на русском или Concept Lang..."></textarea>
+                    <button id="btn-chat-send" class="cyber-btn" style="border-color: #00ff88; color: #00ff88;">Send</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('brainCanvas');
+        const ctx = canvas.getContext('2d');
+        const logPanel = document.getElementById('log-panel');
+        const wsStatus = document.getElementById('ws-status');
+        const chatHistory = document.getElementById('chat-history');
+
+        let isDreamingEnabled = false;
+
+        function appendLog(msg, type = '') {
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            const time = new Date().toISOString().substring(11, 19);
+            entry.innerText = `[${time}] ${msg}`;
+            logPanel.appendChild(entry);
+            if (logPanel.children.length > 30) {
+                logPanel.removeChild(logPanel.children[1]);
+            }
+            logPanel.scrollTop = logPanel.scrollHeight;
+        }
+
+        function appendUserMessage(rawText, conceptText) {
+            const msgDiv = document.createElement('div');
+            msgDiv.className = 'chat-msg user';
+
+            const metaDiv = document.createElement('div');
+            metaDiv.className = 'msg-meta';
+            metaDiv.innerHTML = `<span>YOU</span><span>ONLINE STDP</span>`;
+            msgDiv.appendChild(metaDiv);
+
+            const textSpan = document.createElement('div');
+            textSpan.innerText = rawText;
+            msgDiv.appendChild(textSpan);
+
+            if (conceptText && conceptText !== rawText.toLowerCase()) {
+                const conceptSpan = document.createElement('div');
+                conceptSpan.className = 'concept-layer';
+                conceptSpan.innerText = `[CONCEPTS: ${conceptText}]`;
+                msgDiv.appendChild(conceptSpan);
+            }
+
+            chatHistory.appendChild(msgDiv);
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+
+        let activeTurnHasInsight = false;
+        function appendInsightBadge(conceptA, conceptB, bridge, conf) {
+            if (activeTurnHasInsight) return;
+            activeTurnHasInsight = true;
+
+            const badge = document.createElement('div');
+            badge.className = 'insight-badge';
+            badge.innerHTML = `
+                <div>✨ AWAKE CREATIVE INSIGHT SYNTHESIS</div>
+                <div style="font-size: 10px; color: #f0f6fc;">
+                    <b>${conceptA}</b> + <b>${conceptB}</b> ──► <b>${bridge}</b>
+                </div>
+                <div style="font-size: 9px; color: rgba(255,170,0,0.85);">
+                    Confidence: ${(conf * 100).toFixed(0)}% | Dynamically wired hypothesis bridge
+                </div>
+            `;
+            chatHistory.appendChild(badge);
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+
+        function renderMarkdownText(text) {
+            if (!text) return '';
+            const codeBlockRegex = /```([a-zA-Z0-9_\+\-]+)?\n([\s\S]*?)```/g;
+            let parts = [];
+            let lastIdx = 0;
+            let match;
+
+            while ((match = codeBlockRegex.exec(text)) !== null) {
+                if (match.index > lastIdx) {
+                    const plain = text.slice(lastIdx, match.index);
+                    parts.push(escapeHtml(plain).replace(/\n/g, '<br>'));
+                }
+                const lang = (match[1] || 'code').toUpperCase();
+                const codeContent = escapeHtml(match[2].trim());
+                parts.push(`
+                    <div class="code-container">
+                        <div class="code-header">
+                            <span>💻 ${lang}</span>
+                            <span style="font-size: 9px; opacity: 0.7;">COGNITIVE SYNTAX</span>
+                        </div>
+                        <pre><code>${codeContent}</code></pre>
+                    </div>
+                `);
+                lastIdx = match.index + match[0].length;
+            }
+
+            if (lastIdx < text.length) {
+                const plain = text.slice(lastIdx);
+                parts.push(escapeHtml(plain).replace(/\n/g, '<br>'));
+            }
+
+            return parts.join('');
+        }
+
+        function formatDopamine(dop) {
+            const val = Number(dop);
+            if (isNaN(val)) return '100%';
+            const pct = Math.round(val <= 5.0 ? val * 100 : val);
+            return `${pct}%`;
+        }
+
+        let currentStreamingBubble = null;
+        function updateOrAppendBrainMessage(conceptAnswer, ruAnswer, isFinal = false) {
+            if (!currentStreamingBubble) {
+                const msgDiv = document.createElement('div');
+                msgDiv.className = 'chat-msg brain';
+
+                const metaDiv = document.createElement('div');
+                metaDiv.className = 'msg-meta';
+                metaDiv.innerHTML = `<span>COGNITIVE BRAIN</span><span class="bubble-dopamine">DOPAMINE: ${formatDopamine(brainState.dopamine)}</span>`;
+                msgDiv.appendChild(metaDiv);
+
+                const ruDiv = document.createElement('div');
+                ruDiv.className = 'ru-layer';
+                ruDiv.style.fontSize = '12px';
+                ruDiv.style.fontWeight = '600';
+                ruDiv.style.color = '#f0f6fc';
+                ruDiv.style.marginBottom = '6px';
+                msgDiv.appendChild(ruDiv);
+
+                const conceptDiv = document.createElement('div');
+                conceptDiv.className = 'concept-layer';
+                msgDiv.appendChild(conceptDiv);
+
+                const telemDiv = document.createElement('div');
+                telemDiv.className = 'telemetry-card';
+                telemDiv.style.display = 'none';
+                msgDiv.appendChild(telemDiv);
+
+                chatHistory.appendChild(msgDiv);
+                currentStreamingBubble = {
+                    msgDiv,
+                    metaDiv,
+                    ruDiv,
+                    conceptDiv,
+                    telemDiv
+                };
+            }
+
+            // Extract telemetry if embedded in conceptAnswer or ruAnswer
+            let pureConcept = conceptAnswer;
+            let telemText = '';
+            const telemMarker = "🔍 [ТЕЛЕМЕТРИЯ ЯДРА]:";
+            if (pureConcept && pureConcept.includes(telemMarker)) {
+                const parts = pureConcept.split(telemMarker);
+                pureConcept = parts[0].trim();
+                telemText = parts[1].trim();
+            } else if (ruAnswer && ruAnswer.includes(telemMarker)) {
+                const parts = ruAnswer.split(telemMarker);
+                ruAnswer = parts[0].trim();
+                telemText = parts[1].trim();
+            }
+
+            // Update live dopamine percentage
+            const dopSpan = currentStreamingBubble.metaDiv.querySelector('.bubble-dopamine');
+            if (dopSpan) {
+                dopSpan.innerText = `DOPAMINE: ${formatDopamine(brainState.dopamine)}`;
+            }
+
+            // If streaming and no Russian text yet, show thinking indicator
+            if (!ruAnswer && !isFinal) {
+                currentStreamingBubble.ruDiv.style.color = 'rgba(255, 255, 255, 0.45)';
+                currentStreamingBubble.ruDiv.innerText = 'Нейродинамический синтез ответа...';
+            } else if (ruAnswer) {
+                currentStreamingBubble.ruDiv.style.color = '#f0f6fc';
+                currentStreamingBubble.ruDiv.innerHTML = renderMarkdownText(ruAnswer);
+            } else if (isFinal && !ruAnswer) {
+                currentStreamingBubble.ruDiv.style.color = '#f0f6fc';
+                currentStreamingBubble.ruDiv.innerText = "Подтверждено.";
+            }
+
+            // Update thought chain
+            if (pureConcept) {
+                currentStreamingBubble.conceptDiv.innerText = `🧠 [THOUGHT CHAIN]: ${pureConcept}`;
+            }
+
+            // Update transparent telemetry card
+            if (telemText) {
+                currentStreamingBubble.telemDiv.style.display = 'flex';
+                const lines = telemText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+                let topic = '', synapses = '', source = '';
+                for (const line of lines) {
+                    if (line.includes("Тема из вопроса:")) topic = line.replace(/^[•\s]*Тема из вопроса:\s*/, '');
+                    else if (line.includes("Активные синапсы:")) synapses = line.replace(/^[•\s]*Активные синапсы:\s*/, '');
+                    else if (line.includes("Источник:")) source = line.replace(/^[•\s]*Источник:\s*/, '');
+                }
+                currentStreamingBubble.telemDiv.innerHTML = `
+                    <div class="telemetry-card-header">🔍 ПРОЗРАЧНАЯ ТРАССИРОВКА МЫШЛЕНИЯ</div>
+                    ${topic ? `<div class="telemetry-line"><b>🎯 Тема:</b> <span>${escapeHtml(topic)}</span></div>` : ''}
+                    ${synapses ? `<div class="telemetry-line"><b>⚡ Синапсы:</b> <code>${escapeHtml(synapses)}</code></div>` : ''}
+                    ${source ? `<div class="telemetry-line"><b>🧠 Источник:</b> <span class="source-tag">${escapeHtml(source)}</span></div>` : ''}
+                `;
+            }
+
+            if (isFinal && currentStreamingBubble) {
+                if (!currentStreamingBubble.msgDiv.querySelector('.feedback-actions')) {
+                    const fbDiv = document.createElement('div');
+                    fbDiv.className = 'feedback-actions';
+                    fbDiv.innerHTML = `
+                        <button class="feedback-btn like-btn" onclick="sendFeedback(true, this)" title="Похвалить (+Дофамин 185%, закрепить синапсы)">👍 Похвалить (+Дофамин)</button>
+                        <button class="feedback-btn dislike-btn" onclick="sendFeedback(false, this)" title="Ошибка (-Дофамин 40%, ослабить синапсы)">👎 Ошибка (-Дофамин)</button>
+                    `;
+                    currentStreamingBubble.msgDiv.appendChild(fbDiv);
+                }
+            }
+
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+
+            if (isFinal) {
+                currentStreamingBubble = null;
+            }
+        }
+
+        function sendFeedback(positive, btn) {
+            if (btn) {
+                const parent = btn.parentElement;
+                if (parent) {
+                    const btns = parent.querySelectorAll('.feedback-btn');
+                    btns.forEach(b => b.disabled = true);
+                    btn.style.borderColor = positive ? '#3fb950' : '#f85149';
+                    btn.style.color = positive ? '#3fb950' : '#f85149';
+                    btn.style.background = positive ? 'rgba(63, 185, 80, 0.2)' : 'rgba(248, 81, 73, 0.2)';
+                    btn.innerText += positive ? ' ✓ (Принято!)' : ' ✗ (Учтено!)';
+                }
+            }
+            sendCommand({ type: 'feedback', positive: positive });
+        }
+
+        // Strict 2-Column Canvas Resize
+        function resizeCanvas() {
+            const container = document.getElementById('main-container');
+            if (container) {
+                canvas.width = container.clientWidth;
+                canvas.height = container.clientHeight;
+            }
+            updateLayout();
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        // State Store
+        let brainState = {
+            tick: 0,
+            phase: "Awake",
+            dopamine: 1.0,
+            exploration_noise: 0.05,
+            l1_chunks: 0,
+            l2_chunks: 0,
+            total_synapses: 0,
+            nodes: [],
+            synapses: [],
+            spikes: []
+        };
+
+        const nodeLayout = new Map();
+        let spikeParticles = [];
+
+        function updateLayout() {
+            const w = canvas.width || 800;
+            const h = canvas.height || 600;
+            const centerY = h / 2;
+
+            const sensoryNodes = [];
+            const assocNodes = [];
+            const motorNodes = [];
+            const criticNodes = [];
+
+            for (const n of brainState.nodes) {
+                if (n.region === "Sensory") sensoryNodes.push(n);
+                else if (n.region === "Motor") motorNodes.push(n);
+                else if (n.region === "Critic") criticNodes.push(n);
+                else assocNodes.push(n);
+            }
+
+            // 1. Sensory Nodes Layout (Left Column at w * 0.10)
+            const sensoryX = w * 0.10;
+            const sCount = sensoryNodes.length || 1;
+            const sensorySpacing = Math.min(18, (h * 0.72) / sCount);
+            const sensoryStartY = (h * 0.18) + Math.max(0, ((h * 0.72) - (sCount * sensorySpacing)) / 2) + sensorySpacing / 2;
+            sensoryNodes.forEach((n, idx) => {
+                nodeLayout.set(n.id, {
+                    x: sensoryX,
+                    y: sensoryStartY + idx * sensorySpacing,
+                    baseRadius: 3.5,
+                    color: '#00f0ff',
+                    label: n.label || `S${n.id}`
+                });
+            });
+
+            // 2. Motor Nodes Layout (Right Column at w * 0.90)
+            const motorX = w * 0.90;
+            const mCount = motorNodes.length || 1;
+            const motorSpacing = Math.min(18, (h * 0.72) / mCount);
+            const motorStartY = (h * 0.18) + Math.max(0, ((h * 0.72) - (mCount * motorSpacing)) / 2) + motorSpacing / 2;
+            motorNodes.forEach((n, idx) => {
+                nodeLayout.set(n.id, {
+                    x: motorX,
+                    y: motorStartY + idx * motorSpacing,
+                    baseRadius: 3.5,
+                    color: '#00ff88',
+                    label: n.label || `M${n.id}`
+                });
+            });
+
+            // 3. Critic Nodes Layout (Top Center at h * 0.06)
+            const criticY = h * 0.06;
+            const cCount = criticNodes.length || 1;
+            const cStartX = w * 0.50 - ((cCount - 1) * (w * 0.06)) / 2;
+            criticNodes.forEach((n, idx) => {
+                nodeLayout.set(n.id, {
+                    x: cStartX + idx * (w * 0.06),
+                    y: criticY,
+                    baseRadius: 6,
+                    color: '#ffaa00',
+                    label: n.label || `C${n.id}`
+                });
+            });
+
+            // 4. Multi-layer Associative Cascade (Layers 1 to 4)
+            const l1Assoc = [];
+            const l2Chunks = [];
+            const l3Clusters = [];
+            const l4Syntagms = [];
+
+            for (const n of assocNodes) {
+                const isSyn = n.label && (n.label.startsWith('phr_') || n.label.startsWith('ast_') || n.label.startsWith('lang_'));
+                if (n.level >= 2) {
+                    l3Clusters.push(n);
+                } else if (n.level === 1) {
+                    l2Chunks.push(n);
+                } else if (isSyn) {
+                    l4Syntagms.push(n);
+                } else {
+                    l1Assoc.push(n);
+                }
+            }
+
+            const layoutLayer = (nodes, targetX, defaultRadius, defaultColor) => {
+                const count = nodes.length || 1;
+                const spacing = Math.min(22, (h * 0.72) / count);
+                const startY = (h * 0.18) + Math.max(0, ((h * 0.72) - (count * spacing)) / 2) + spacing / 2;
+                nodes.forEach((n, idx) => {
+                    const jitterX = Math.sin((n.id + 1) * 31) * 8;
+                    const y = startY + idx * spacing;
+                    if (!nodeLayout.has(n.id)) {
+                        nodeLayout.set(n.id, {
+                            x: targetX + jitterX,
+                            y: y,
+                            baseRadius: defaultRadius,
+                            color: defaultColor,
+                            label: n.label || `A${n.id}`
+                        });
+                    } else {
+                        const pos = nodeLayout.get(n.id);
+                        pos.x = targetX + jitterX;
+                        pos.y = y;
+                        pos.baseRadius = defaultRadius;
+                        pos.color = defaultColor;
+                    }
+                });
+            };
+
+            layoutLayer(l1Assoc, w * 0.26, 4.0, '#9d4edd');
+            layoutLayer(l2Chunks, w * 0.42, 6.0, '#00f0ff');
+            layoutLayer(l3Clusters, w * 0.58, 8.0, '#ffaa00');
+            layoutLayer(l4Syntagms, w * 0.74, 4.5, '#c77dff');
+        }
+
+        // Render Loop (Canvas 60fps)
+        function render() {
+            const w = canvas.width || 800;
+            const h = canvas.height || 600;
+
+            ctx.clearRect(0, 0, w, h);
+
+            // 1. Subtle Circuit Background Grid
+            ctx.strokeStyle = 'rgba(48, 54, 61, 0.20)';
+            ctx.lineWidth = 1;
+            const gridSize = 40;
+            ctx.beginPath();
+            for (let x = 0; x < w; x += gridSize) {
+                ctx.moveTo(x, 0); ctx.lineTo(x, h);
+            }
+            for (let y = 0; y < h; y += gridSize) {
+                ctx.moveTo(0, y); ctx.lineTo(w, y);
+            }
+            ctx.stroke();
+
+            // 2. Cascade Column Bounding Boxes & Titles
+            ctx.setLineDash([4, 4]);
+
+            // Sensory
+            ctx.fillStyle = 'rgba(0, 240, 255, 0.02)';
+            ctx.fillRect(w * 0.03, h * 0.15, w * 0.14, h * 0.81);
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.18)';
+            ctx.strokeRect(w * 0.03, h * 0.15, w * 0.14, h * 0.81);
+
+            // Layer 1 (Assoc)
+            ctx.fillStyle = 'rgba(157, 78, 221, 0.02)';
+            ctx.fillRect(w * 0.19, h * 0.15, w * 0.14, h * 0.81);
+            ctx.strokeStyle = 'rgba(157, 78, 221, 0.18)';
+            ctx.strokeRect(w * 0.19, h * 0.15, w * 0.14, h * 0.81);
+
+            // Layer 2 (L1 Chunks)
+            ctx.fillStyle = 'rgba(0, 240, 255, 0.02)';
+            ctx.fillRect(w * 0.35, h * 0.15, w * 0.14, h * 0.81);
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.18)';
+            ctx.strokeRect(w * 0.35, h * 0.15, w * 0.14, h * 0.81);
+
+            // Layer 3 (L2+ Clusters)
+            ctx.fillStyle = 'rgba(255, 170, 0, 0.02)';
+            ctx.fillRect(w * 0.51, h * 0.15, w * 0.14, h * 0.81);
+            ctx.strokeStyle = 'rgba(255, 170, 0, 0.18)';
+            ctx.strokeRect(w * 0.51, h * 0.15, w * 0.14, h * 0.81);
+
+            // Layer 4 (Pre-Motor Syntagms)
+            ctx.fillStyle = 'rgba(199, 125, 255, 0.02)';
+            ctx.fillRect(w * 0.67, h * 0.15, w * 0.14, h * 0.81);
+            ctx.strokeStyle = 'rgba(199, 125, 255, 0.18)';
+            ctx.strokeRect(w * 0.67, h * 0.15, w * 0.14, h * 0.81);
+
+            // Motor
+            ctx.fillStyle = 'rgba(0, 255, 136, 0.02)';
+            ctx.fillRect(w * 0.83, h * 0.15, w * 0.14, h * 0.81);
+            ctx.strokeStyle = 'rgba(0, 255, 136, 0.18)';
+            ctx.strokeRect(w * 0.83, h * 0.15, w * 0.14, h * 0.81);
+
+            // Critic at Top
+            ctx.fillStyle = 'rgba(255, 170, 0, 0.03)';
+            ctx.fillRect(w * 0.38, h * 0.02, w * 0.24, h * 0.08);
+            ctx.strokeStyle = 'rgba(255, 170, 0, 0.22)';
+            ctx.strokeRect(w * 0.38, h * 0.02, w * 0.24, h * 0.08);
+
+            ctx.setLineDash([]);
+
+            // Column Headers & Cascade Layer Titles
+            ctx.font = 'bold 9px monospace';
+            ctx.textAlign = 'center';
+
+            ctx.fillStyle = 'rgba(0, 240, 255, 0.7)';
+            ctx.fillText('SENSORY', w * 0.10, h * 0.13);
+
+            ctx.fillStyle = 'rgba(157, 78, 221, 0.7)';
+            ctx.fillText('LAYER 1: ASSOC', w * 0.26, h * 0.13);
+
+            ctx.fillStyle = 'rgba(0, 240, 255, 0.7)';
+            ctx.fillText('LAYER 2: L1 CHUNKS', w * 0.42, h * 0.13);
+
+            ctx.fillStyle = 'rgba(255, 170, 0, 0.7)';
+            ctx.fillText('LAYER 3: L2+ CLUSTERS', w * 0.58, h * 0.13);
+
+            ctx.fillStyle = 'rgba(199, 125, 255, 0.7)';
+            ctx.fillText('LAYER 4: SYNTAGM', w * 0.74, h * 0.13);
+
+            ctx.fillStyle = 'rgba(0, 255, 136, 0.7)';
+            ctx.fillText('MOTOR', w * 0.90, h * 0.13);
+
+            ctx.fillStyle = 'rgba(255, 170, 0, 0.8)';
+            ctx.fillText('CRITIC (DOPAMINE / EVAL)', w * 0.50, h * 0.045);
+
+            // 3. Render Synapses
+            for (const syn of brainState.synapses) {
+                const src = nodeLayout.get(syn.from);
+                const tgt = nodeLayout.get(syn.to);
+                if (!src || !tgt) continue;
+
+                ctx.beginPath();
+                ctx.moveTo(src.x, src.y);
+                ctx.lineTo(tgt.x, tgt.y);
+
+                if (syn.is_chunked) {
+                    ctx.strokeStyle = 'rgba(255, 170, 0, 0.70)';
+                    ctx.lineWidth = 2.0;
+                } else if (syn.weight > 2.0) {
+                    ctx.strokeStyle = 'rgba(0, 240, 255, 0.45)';
+                    ctx.lineWidth = 1.2;
+                } else {
+                    ctx.strokeStyle = 'rgba(139, 148, 158, 0.12)';
+                    ctx.lineWidth = 0.8;
+                }
+                ctx.stroke();
+            }
+
+            // 4. Render Traveling Spike Particles
+            for (let i = spikeParticles.length - 1; i >= 0; i--) {
+                const p = spikeParticles[i];
+                p.progress += p.speed;
+                if (p.progress >= 1.0) {
+                    spikeParticles.splice(i, 1);
+                    continue;
+                }
+
+                const currX = p.fromX + (p.toX - p.fromX) * p.progress;
+                const currY = p.fromY + (p.toY - p.fromY) * p.progress;
+
+                ctx.beginPath();
+                ctx.arc(currX, currY, p.radius || 2.5, 0, Math.PI * 2);
+                ctx.fillStyle = p.color || '#00f0ff';
+                ctx.shadowColor = p.color || '#00f0ff';
+                ctx.shadowBlur = 8;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+
+            // 5. Render Nodes
+            for (const node of brainState.nodes) {
+                const pos = nodeLayout.get(node.id);
+                if (!pos) continue;
+
+                const isFiring = node.is_firing;
+                const radius = isFiring ? pos.baseRadius * 1.8 : pos.baseRadius;
+
+                if (isFiring) {
+                    ctx.beginPath();
+                    ctx.arc(pos.x, pos.y, radius * 2.2, 0, Math.PI * 2);
+                    ctx.fillStyle = pos.color === '#ffaa00' ? 'rgba(255, 170, 0, 0.25)' : 'rgba(0, 240, 255, 0.25)';
+                    ctx.fill();
+                }
+
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+                ctx.fillStyle = isFiring ? '#ffffff' : pos.color;
+                ctx.shadowColor = pos.color;
+                ctx.shadowBlur = isFiring ? 16 : (node.level > 0 ? 8 : 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+
+                // Labels
+                if (node.level > 0 || node.region === "Sensory" || node.region === "Motor" || (node.label && (node.label.startsWith('phr_start_') || node.label.startsWith('ast_')))) {
+                    ctx.font = '9px monospace';
+                    ctx.fillStyle = '#8b949e';
+                    ctx.textAlign = 'center';
+                    if (node.region === "Sensory") {
+                        ctx.textAlign = 'right';
+                        ctx.fillText(pos.label, pos.x - 6, pos.y + 3);
+                    } else if (node.region === "Motor") {
+                        ctx.textAlign = 'left';
+                        ctx.fillText(pos.label, pos.x + 6, pos.y + 3);
+                    } else {
+                        ctx.fillText(pos.label, pos.x, pos.y - radius - 3);
+                    }
+                }
+            }
+
+            requestAnimationFrame(render);
+        }
+
+        // Initialize layout and start render loop
+        resizeCanvas();
+        requestAnimationFrame(render);
+
+        // WebSocket Connection on Dedicated Port 8081
+        let ws = null;
+        let reconnectTimer = null;
+
+        function connectWS() {
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+
+            const wsHost = window.location.hostname || '127.0.0.1';
+            const wsPort = 8081;
+            const wsUrl = `ws://${wsHost}:${wsPort}`;
+
+            wsStatus.className = 'ws-disconnected';
+            wsStatus.innerText = 'CONNECTING...';
+
+            try {
+                ws = new WebSocket(wsUrl);
+            } catch (err) {
+                console.error("WS construct failed", err);
+                scheduleReconnect();
+                return;
+            }
+
+            ws.onopen = () => {
+                wsStatus.className = 'ws-connected';
+                wsStatus.innerText = 'LIVE CONNECTED';
+                appendLog(`Connected to Telemetry Engine on ws://${wsHost}:${wsPort}`, 'fire');
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    handleTelemetry(data);
+                } catch (e) {
+                    console.error("WS Parse error", e);
+                }
+            };
+
+            ws.onclose = () => {
+                wsStatus.className = 'ws-disconnected';
+                wsStatus.innerText = 'DISCONNECTED';
+                scheduleReconnect();
+            };
+
+            ws.onerror = (err) => {
+                console.error("WS error:", err);
+                ws.close();
+            };
+        }
+
+        function scheduleReconnect() {
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            reconnectTimer = setTimeout(() => {
+                connectWS();
+            }, 1500);
+        }
+
+        function handleTelemetry(data) {
+            brainState.tick = data.tick || brainState.tick;
+            brainState.phase = data.phase || brainState.phase;
+            brainState.dopamine = data.dopamine ?? brainState.dopamine;
+            brainState.exploration_noise = data.exploration_noise ?? brainState.exploration_noise;
+            brainState.l1_chunks = data.l1_chunks ?? brainState.l1_chunks;
+            brainState.l2_chunks = data.l2_chunks ?? brainState.l2_chunks;
+            brainState.total_synapses = data.total_synapses ?? brainState.total_synapses;
+
+            if (data.nodes) brainState.nodes = data.nodes;
+            if (data.synapses) brainState.synapses = data.synapses;
+
+            // Traveling spikes
+            if (data.spikes) {
+                for (const sp of data.spikes) {
+                    if (sp.from !== undefined && sp.from !== null) {
+                        const src = nodeLayout.get(sp.from);
+                        const tgt = nodeLayout.get(sp.to);
+                        if (src && tgt) {
+                            spikeParticles.push({
+                                fromX: src.x,
+                                fromY: src.y,
+                                toX: tgt.x,
+                                toY: tgt.y,
+                                progress: 0.0,
+                                speed: 0.20,
+                                color: sp.is_chunked ? '#ffaa00' : '#00f0ff',
+                                radius: sp.weight > 2.0 ? 3.5 : 2.0
+                            });
+                        }
+                    }
+                }
+            }
+
+            // Update Header HUD
+            document.getElementById('stat-tick').innerText = brainState.tick;
+            document.getElementById('stat-dopamine').innerText = formatDopamine(brainState.dopamine);
+            document.getElementById('stat-noise').innerText = brainState.exploration_noise.toFixed(2);
+            document.getElementById('stat-l1').innerText = brainState.l1_chunks;
+            document.getElementById('stat-l2').innerText = brainState.l2_chunks;
+            document.getElementById('stat-synapses').innerText = brainState.total_synapses;
+
+            const badgePhase = document.getElementById('badge-phase');
+            badgePhase.innerText = brainState.phase.toUpperCase();
+            badgePhase.className = 'phase-badge';
+            if (brainState.phase.toLowerCase().includes('sleep')) {
+                badgePhase.classList.add('phase-sleep');
+            } else if (brainState.phase.toLowerCase().includes('dream')) {
+                badgePhase.classList.add('phase-dream');
+            }
+
+            // Handle Awake Insight Event
+            if (data.insight) {
+                appendInsightBadge(data.insight.concept_a, data.insight.concept_b, data.insight.bridge, data.insight.confidence);
+            }
+
+            // Handle Output / Generation Logs
+            if (data.log) {
+                appendLog(data.log, data.log_type || '');
+                if (data.phase === "Prompt Done" || data.log.includes("[THOUGHT CHAIN]: ")) {
+                    const isFinal = (data.phase === "Prompt Done");
+                    const regex = /[\r\n]*🧠\s*\[THOUGHT CHAIN\]:\s*|[\r\n]*\[THOUGHT CHAIN\]:\s*/;
+                    const parts = data.log.split(regex);
+                    const ruAns = parts[0] ? parts[0].trim() : '';
+                    const cAns = parts[1] ? parts[1].trim() : '';
+                    updateOrAppendBrainMessage(cAns, ruAns, isFinal);
+                } else if (data.log.startsWith("CONCEPTS: ")) {
+                    const parts = data.log.split(" | RU: ");
+                    const cAns = parts[0].replace(/^CONCEPTS: "/, '').replace(/"$/, '');
+                    const ruAns = parts[1] ? parts[1].replace(/^"/, '').replace(/"$/, '') : '';
+                    updateOrAppendBrainMessage(cAns, ruAns, true);
+                } else if (data.log.startsWith("Generated: ")) {
+                    const raw = data.log.replace(/^Generated: "/, '').replace(/"$/, '');
+                    updateOrAppendBrainMessage(raw, '', true);
+                }
+            }
+
+            updateLayout();
+        }
+
+        // Controls Bindings
+        function sendCommand(cmd) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(cmd));
+                return true;
+            } else {
+                appendLog("Cannot send command: WebSocket disconnected", "prune");
+                return false;
+            }
+        }
+
+        document.getElementById('btn-quick-sleep').addEventListener('click', triggerSleep);
+        document.getElementById('btn-sleep-side').addEventListener('click', triggerSleep);
+
+        function triggerSleep() {
+            if (sendCommand({ type: "trigger_sleep" })) {
+                appendLog("Consolidation & Sleep initiated by user...", "chunk");
+            }
+        }
+
+        const noiseSlider = document.getElementById('noiseSlider');
+        const noiseDisplay = document.getElementById('noiseDisplay');
+        noiseSlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            noiseDisplay.innerText = val.toFixed(2);
+            sendCommand({ type: "set_noise", value: val });
+        });
+
+        document.getElementById('btn-save-quick').addEventListener('click', saveSnapshot);
+        document.getElementById('btn-save-side').addEventListener('click', saveSnapshot);
+
+        function saveSnapshot() {
+            if (sendCommand({ type: "save_snapshot", filename: "concept_mind.bin" })) {
+                appendLog("Saving concept brain snapshot to 'concept_mind.bin'...", "reward");
+            }
+        }
+
+        const dreamBtn = document.getElementById('btn-dream-toggle');
+        const dreamCheck = document.getElementById('check-dream-auto');
+
+        function toggleDreaming(enable) {
+            isDreamingEnabled = enable;
+            dreamCheck.checked = enable;
+            dreamBtn.innerText = `Dreaming: ${enable ? 'ON' : 'OFF'}`;
+            dreamBtn.style.borderColor = enable ? '#00ff88' : '#bc8cff';
+            dreamBtn.style.color = enable ? '#00ff88' : '#bc8cff';
+            sendCommand({ type: "toggle_dreaming", enabled: enable });
+            appendLog(`Autonomous dreaming mode: ${enable ? 'ENABLED' : 'DISABLED'}`, 'chunk');
+        }
+
+        dreamBtn.addEventListener('click', () => toggleDreaming(!isDreamingEnabled));
+        dreamCheck.addEventListener('change', (e) => toggleDreaming(e.target.checked));
+
+        // Client-side quick Concept dictionary for immediate visual feedback
+        const clientStems = {
+            "привет": "toki_pona", "здравств": "toki_pona", "хай": "toki_pona", "добр": "toki_pona", "ку": "toki_pona",
+            "человек": "jan", "люди": "jan", "машина": "ilo", "код": "ilo", "программа": "ilo",
+            "знать": "sona", "думать": "sona", "мысль": "sona", "делать": "pali", "создать": "pali",
+            "хотеть": "wile", "хочет": "wile", "нужно": "wile", "вода": "telo", "жидкость": "telo",
+            "огонь": "seli", "тепло": "seli", "пар": "kon", "воздух": "kon", "сила": "wawa",
+            "энергия": "wawa", "металл": "kiwen", "камень": "kiwen", "время": "tenpo", "земля": "ma"
+        };
+
+        function estimateConcepts(ru) {
+            const words = ru.toLowerCase().split(/\s+/);
+            const found = [];
+            for (const w of words) {
+                for (const [st, c] of Object.entries(clientStems)) {
+                    if (w.startsWith(st)) {
+                        if (!found.includes(c)) found.push(c);
+                        break;
+                    }
+                }
+            }
+            return found.join(" ");
+        }
+
+        // Chat Send
+        function sendChatMessage() {
+            const textarea = document.getElementById('chat-input');
+            const text = textarea.value.trim();
+            if (!text) return;
+
+            activeTurnHasInsight = false;
+            currentStreamingBubble = null;
+            const onlineLearn = document.getElementById('check-online-learn').checked;
+            const conceptHint = estimateConcepts(text);
+            appendUserMessage(text, conceptHint);
+
+            sendCommand({
+                type: "submit_prompt",
+                text: text,
+                online_learn: onlineLearn,
+                max_tokens: 35
+            });
+
+            textarea.value = '';
+        }
+
+        document.getElementById('btn-chat-send').addEventListener('click', sendChatMessage);
+        document.getElementById('chat-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendChatMessage();
+            }
+        });
+
+        // Connect WebSocket on load
+        connectWS();
+    </script>
+</body>
+</html>
