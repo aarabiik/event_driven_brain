@@ -1,15 +1,18 @@
-use rand::Rng;
+﻿use rand::Rng;
 use tracing::{info, warn, Level};
 use tracing_subscriber::FmtSubscriber;
 
 mod core;
+mod cortex;
 mod env;
 mod io;
 mod modules;
+mod motor;
 mod plasticity;
 mod types;
 mod viz;
 
+pub use crate::cortex::BrainSystem;
 use crate::types::sample_top_k_with_scores;
 
 use crate::core::event_bus::EventBus;
@@ -28,143 +31,7 @@ use crate::viz::server::{TelemetryServer, TelemetrySnapshot, UiCommand};
 
 
 
-pub struct BrainSystem {
-    pub graph: BrainGraph,
-    pub event_bus: EventBus,
-    pub modules: BrainModules,
-    pub awake_engine: AwakePlasticityEngine,
-    pub sleep_engine: SleepEngine,
-    pub hippocampus: Hippocampus,
-    pub recent_phrase_nodes: std::collections::VecDeque<usize>,
-    pub last_response_nodes: Vec<usize>,
-    pub last_prompt_nodes: Vec<usize>,
-}
-
 impl BrainSystem {
-    pub fn new() -> Self {
-        Self::new_grid()
-    }
-
-    pub fn new_grid() -> Self {
-        let mut graph = BrainGraph::new();
-        let mut modules = BrainModules::new();
-        let event_bus = EventBus::new();
-        let awake_engine = AwakePlasticityEngine::new(PlasticityConfig::default());
-        let sleep_engine = SleepEngine::new(SleepConfig::default());
-
-        // 12 sensory inputs, 32 associative neurons, 2 critic neurons, 4 motor outputs (Up, Down, Left, Right)
-        modules.build_topology(&mut graph, 12, 32, 2, 4);
-
-        Self {
-            graph,
-            event_bus,
-            modules,
-            awake_engine,
-            sleep_engine,
-            hippocampus: Hippocampus::new(),
-            recent_phrase_nodes: std::collections::VecDeque::with_capacity(16),
-            last_response_nodes: Vec::new(),
-            last_prompt_nodes: Vec::new(),
-        }
-    }
-
-    pub fn new_text() -> Self {
-        let mut graph = BrainGraph::new();
-        let mut modules = BrainModules::new();
-        modules.exploration_noise = 0.0;
-        let event_bus = EventBus::new();
-        let awake_engine = AwakePlasticityEngine::new(PlasticityConfig {
-            stdp_tau: 12.0,
-            ltp_rate: 0.35,
-            ltd_rate: 0.04,
-            max_weight: 4.0,
-            min_weight: 0.40,
-            synaptogenesis_prob: 0.20,
-            eligibility_decay: 0.85,
-        });
-        let sleep_engine = SleepEngine::new(SleepConfig {
-            min_usage_to_retain: 2,
-            min_weight_to_retain: 0.3,
-            chunk_usage_threshold: 3,
-            chunk_min_weight: 0.45,
-            max_chunks_per_phase: 28,
-            dream_cycles: 4,
-            dream_burst_ticks: 12,
-            max_hypotheses_per_cycle: 4,
-            threshold_lowering_factor: 0.75,
-        });
-
-        // 96 sensory neurons (1 dedicated primary + 2 temporal chord channels per token), 256 associative neurons, 2 critic neurons, 96 motor neurons
-        modules.build_topology(&mut graph, VOCAB_SIZE, 256, 2, VOCAB_SIZE);
-
-        Self {
-            graph,
-            event_bus,
-            modules,
-            awake_engine,
-            sleep_engine,
-            hippocampus: Hippocampus::new(),
-            recent_phrase_nodes: std::collections::VecDeque::with_capacity(16),
-            last_response_nodes: Vec::new(),
-            last_prompt_nodes: Vec::new(),
-        }
-    }
-
-    pub fn new_dialogue() -> Self {
-        let mut graph = BrainGraph::new();
-        let mut modules = BrainModules::new();
-        modules.exploration_noise = 0.0;
-        let event_bus = EventBus::new();
-        let awake_engine = AwakePlasticityEngine::new(PlasticityConfig {
-            stdp_tau: 14.0,
-            ltp_rate: 0.38,
-            ltd_rate: 0.03,
-            max_weight: 4.5,
-            min_weight: 0.40,
-            synaptogenesis_prob: 0.25,
-            eligibility_decay: 0.85,
-        });
-        let sleep_engine = SleepEngine::new(SleepConfig {
-            min_usage_to_retain: 1,
-            min_weight_to_retain: 0.15,
-            chunk_usage_threshold: 2,
-            chunk_min_weight: 0.35,
-            max_chunks_per_phase: 128,
-            dream_cycles: 4,
-            dream_burst_ticks: 12,
-            max_hypotheses_per_cycle: 8,
-            threshold_lowering_factor: 0.75,
-        });
-
-        // 2048 sensory neurons, 1024 associative neurons, 4 critic neurons, 2048 motor neurons
-        modules.build_topology(&mut graph, 2048, 1024, 4, 2048);
-
-        let temp_codec = ConceptCodec::new();
-        for (tok, &id) in &temp_codec.concept_to_id_map {
-            if id < modules.sensory_nodes.len() {
-                let s_id = modules.sensory_nodes[id];
-                graph.nodes[s_id].label = Some(format!("sensory:{}", tok));
-            }
-            if id < modules.motor_nodes.len() {
-                let m_id = modules.motor_nodes[id];
-                graph.nodes[m_id].label = Some(format!("motor:{}", tok));
-            }
-        }
-
-        Self {
-            graph,
-            event_bus,
-            modules,
-            awake_engine,
-            sleep_engine,
-            hippocampus: Hippocampus::new(),
-            recent_phrase_nodes: std::collections::VecDeque::with_capacity(16),
-            last_response_nodes: Vec::new(),
-            last_prompt_nodes: Vec::new(),
-        }
-    }
-
-    /// Run an episode in the GridPuzzle environment with temporal credit assignment
     pub fn run_puzzle_episode(
         &mut self,
         env: &mut GridPuzzle,
@@ -961,13 +828,13 @@ impl BrainSystem {
 
         // Distinct Intent Classification
         let is_smalltalk_status = query_tokens.iter().any(|&q| q == "pilin" || q == "pilin_pona" || q == "pilin_ike")
-            || lower_prompt.contains("как дела")
-            || lower_prompt.contains("как твои дела")
-            || lower_prompt.contains("как жизнь")
-            || lower_prompt.contains("что нового")
-            || lower_prompt.contains("пожива")
-            || lower_prompt.contains("самочув")
-            || (lower_prompt.contains("как") && (lower_prompt.contains("ты") || lower_prompt.contains("дела")));
+            || lower_prompt.contains("РєР°Рє РґРµР»Р°")
+            || lower_prompt.contains("РєР°Рє С‚РІРѕРё РґРµР»Р°")
+            || lower_prompt.contains("РєР°Рє Р¶РёР·РЅСЊ")
+            || lower_prompt.contains("С‡С‚Рѕ РЅРѕРІРѕРіРѕ")
+            || lower_prompt.contains("РїРѕР¶РёРІР°")
+            || lower_prompt.contains("СЃР°РјРѕС‡СѓРІ")
+            || (lower_prompt.contains("РєР°Рє") && (lower_prompt.contains("С‚С‹") || lower_prompt.contains("РґРµР»Р°")));
 
         let prompt_words: Vec<&str> = prompt.split_whitespace().collect();
         let prompt_word_count = prompt_words.len();
@@ -975,46 +842,46 @@ impl BrainSystem {
         let starts_with_greeting = prompt_words.first().map(|w| {
             let lw = w.to_lowercase();
             let clean = lw.trim_matches(|c: char| !c.is_alphabetic());
-            clean.starts_with("привет")
-                || clean.starts_with("здравств")
-                || clean.starts_with("салют")
-                || clean.starts_with("хай")
-                || clean == "ку"
-                || clean.starts_with("добр")
+            clean.starts_with("РїСЂРёРІРµС‚")
+                || clean.starts_with("Р·РґСЂР°РІСЃС‚РІ")
+                || clean.starts_with("СЃР°Р»СЋС‚")
+                || clean.starts_with("С…Р°Р№")
+                || clean == "РєСѓ"
+                || clean.starts_with("РґРѕР±СЂ")
         }).unwrap_or(false);
 
         let has_greeting_start = starts_with_greeting
-            || lower_prompt.starts_with("добрый день")
-            || lower_prompt.starts_with("доброе утро")
-            || lower_prompt.starts_with("добрый вечер");
+            || lower_prompt.starts_with("РґРѕР±СЂС‹Р№ РґРµРЅСЊ")
+            || lower_prompt.starts_with("РґРѕР±СЂРѕРµ СѓС‚СЂРѕ")
+            || lower_prompt.starts_with("РґРѕР±СЂС‹Р№ РІРµС‡РµСЂ");
 
-        let _has_greeting_word = lower_prompt.contains("привет")
-            || lower_prompt.contains("здравств")
-            || lower_prompt.contains("салют")
-            || lower_prompt.contains("хай")
-            || lower_prompt.contains("добрый")
+        let _has_greeting_word = lower_prompt.contains("РїСЂРёРІРµС‚")
+            || lower_prompt.contains("Р·РґСЂР°РІСЃС‚РІ")
+            || lower_prompt.contains("СЃР°Р»СЋС‚")
+            || lower_prompt.contains("С…Р°Р№")
+            || lower_prompt.contains("РґРѕР±СЂС‹Р№")
             || query_tokens.iter().any(|&q| q == "toki_pona");
 
-        let is_self_identity = lower_prompt.contains("кто ты")
-            || lower_prompt.contains("как тебя зовут")
-            || lower_prompt.contains("твое имя")
-            || lower_prompt.contains("твоё имя")
-            || lower_prompt.contains("что ты такое")
-            || lower_prompt.contains("назови себя")
-            || lower_prompt.contains("как твое имя")
-            || lower_prompt.contains("как твоё имя")
-            || lower_prompt.contains("ты кто")
-            || (lower_prompt.contains("тво") && lower_prompt.contains("им"));
+        let is_self_identity = lower_prompt.contains("РєС‚Рѕ С‚С‹")
+            || lower_prompt.contains("РєР°Рє С‚РµР±СЏ Р·РѕРІСѓС‚")
+            || lower_prompt.contains("С‚РІРѕРµ РёРјСЏ")
+            || lower_prompt.contains("С‚РІРѕС‘ РёРјСЏ")
+            || lower_prompt.contains("С‡С‚Рѕ С‚С‹ С‚Р°РєРѕРµ")
+            || lower_prompt.contains("РЅР°Р·РѕРІРё СЃРµР±СЏ")
+            || lower_prompt.contains("РєР°Рє С‚РІРѕРµ РёРјСЏ")
+            || lower_prompt.contains("РєР°Рє С‚РІРѕС‘ РёРјСЏ")
+            || lower_prompt.contains("С‚С‹ РєС‚Рѕ")
+            || (lower_prompt.contains("С‚РІРѕ") && lower_prompt.contains("РёРј"));
 
-        let is_capabilities = lower_prompt.contains("что ты умеешь")
-            || lower_prompt.contains("что умеешь")
-            || lower_prompt.contains("твои навыки")
-            || lower_prompt.contains("какие навыки")
-            || lower_prompt.contains("чем можешь помочь")
-            || lower_prompt.contains("на что ты способен")
-            || lower_prompt.contains("на что способен")
-            || lower_prompt.contains("что можешь")
-            || lower_prompt.contains("твои возможности");
+        let is_capabilities = lower_prompt.contains("С‡С‚Рѕ С‚С‹ СѓРјРµРµС€СЊ")
+            || lower_prompt.contains("С‡С‚Рѕ СѓРјРµРµС€СЊ")
+            || lower_prompt.contains("С‚РІРѕРё РЅР°РІС‹РєРё")
+            || lower_prompt.contains("РєР°РєРёРµ РЅР°РІС‹РєРё")
+            || lower_prompt.contains("С‡РµРј РјРѕР¶РµС€СЊ РїРѕРјРѕС‡СЊ")
+            || lower_prompt.contains("РЅР° С‡С‚Рѕ С‚С‹ СЃРїРѕСЃРѕР±РµРЅ")
+            || lower_prompt.contains("РЅР° С‡С‚Рѕ СЃРїРѕСЃРѕР±РµРЅ")
+            || lower_prompt.contains("С‡С‚Рѕ РјРѕР¶РµС€СЊ")
+            || lower_prompt.contains("С‚РІРѕРё РІРѕР·РјРѕР¶РЅРѕСЃС‚Рё");
 
         if is_capabilities && !query_tokens.contains(&"phr_start_ya_spaykovyy_ii") {
             query_tokens.push("phr_start_ya_spaykovyy_ii");
@@ -1028,13 +895,13 @@ impl BrainSystem {
             && (has_greeting_start || query_tokens.first().map(|&q| q == "toki_pona").unwrap_or(false));
 
         let is_open_question = !is_greeting && !is_smalltalk_status && !is_self_identity && !is_capabilities && (
-            lower_prompt.contains("что ты")
-            || lower_prompt.contains("что делаешь")
-            || lower_prompt.contains("чем занят")
-            || lower_prompt.contains("расскажи")
-            || lower_prompt.contains("о себе")
-            || lower_prompt.contains("любишь")
-            || lower_prompt.contains("хочешь")
+            lower_prompt.contains("С‡С‚Рѕ С‚С‹")
+            || lower_prompt.contains("С‡С‚Рѕ РґРµР»Р°РµС€СЊ")
+            || lower_prompt.contains("С‡РµРј Р·Р°РЅСЏС‚")
+            || lower_prompt.contains("СЂР°СЃСЃРєР°Р¶Рё")
+            || lower_prompt.contains("Рѕ СЃРµР±Рµ")
+            || lower_prompt.contains("Р»СЋР±РёС€СЊ")
+            || lower_prompt.contains("С…РѕС‡РµС€СЊ")
             || query_tokens.iter().any(|&q| matches!(q, "seme" | "ken_pali" | "pali" | "olin" | "pilin_lyubov" | "insa_lawa"))
         );
 
@@ -1043,15 +910,15 @@ impl BrainSystem {
             || is_self_identity
             || is_capabilities
             || is_open_question
-            || lower_prompt.contains("что делаешь")
-            || lower_prompt.contains("чем занят")
-            || lower_prompt.contains("как сам")
-            || lower_prompt.contains("что нового")
-            || lower_prompt.contains("расскажи о себе")
-            || lower_prompt.contains("кто ты")
-            || lower_prompt.contains("почему")
-            || lower_prompt.contains("как ты")
-            || lower_prompt.contains("твои дела");
+            || lower_prompt.contains("С‡С‚Рѕ РґРµР»Р°РµС€СЊ")
+            || lower_prompt.contains("С‡РµРј Р·Р°РЅСЏС‚")
+            || lower_prompt.contains("РєР°Рє СЃР°Рј")
+            || lower_prompt.contains("С‡С‚Рѕ РЅРѕРІРѕРіРѕ")
+            || lower_prompt.contains("СЂР°СЃСЃРєР°Р¶Рё Рѕ СЃРµР±Рµ")
+            || lower_prompt.contains("РєС‚Рѕ С‚С‹")
+            || lower_prompt.contains("РїРѕС‡РµРјСѓ")
+            || lower_prompt.contains("РєР°Рє С‚С‹")
+            || lower_prompt.contains("С‚РІРѕРё РґРµР»Р°");
 
         // Split code queries into:
         // a) code_meta_question: questions about languages, theory, capabilities, or syntax concepts
@@ -1075,75 +942,75 @@ impl BrainSystem {
             }
         }
         let has_code_subject = detected_lang_opt.is_some()
-            || lower_prompt.contains("переменн")
-            || lower_prompt.contains("цикл")
+            || lower_prompt.contains("РїРµСЂРµРјРµРЅРЅ")
+            || lower_prompt.contains("С†РёРєР»")
             || lower_prompt.contains("while")
             || lower_prompt.contains("for")
-            || lower_prompt.contains("услови")
-            || lower_prompt.contains("ветвлен")
-            || lower_prompt.contains("функци")
-            || lower_prompt.contains("синтаксис")
-            || lower_prompt.contains("код")
-            || lower_prompt.contains("скрипт")
-            || lower_prompt.contains("прог")
-            || lower_prompt.contains("алгоритм")
+            || lower_prompt.contains("СѓСЃР»РѕРІРё")
+            || lower_prompt.contains("РІРµС‚РІР»РµРЅ")
+            || lower_prompt.contains("С„СѓРЅРєС†Рё")
+            || lower_prompt.contains("СЃРёРЅС‚Р°РєСЃРёСЃ")
+            || lower_prompt.contains("РєРѕРґ")
+            || lower_prompt.contains("СЃРєСЂРёРїС‚")
+            || lower_prompt.contains("РїСЂРѕРі")
+            || lower_prompt.contains("Р°Р»РіРѕСЂРёС‚Рј")
             || query_tokens.iter().any(|&q| q.starts_with("ast_") || q.starts_with("lang_"));
 
-        let has_capability_or_question = lower_prompt.contains("ты умеешь")
-            || lower_prompt.contains("ты знаешь")
-            || lower_prompt.contains("ты можешь")
-            || lower_prompt.contains("умеешь")
-            || lower_prompt.contains("знаешь")
-            || lower_prompt.contains("можешь")
-            || lower_prompt.contains("кодить")
-            || lower_prompt.contains("покодить")
-            || lower_prompt.contains("прогать")
-            || lower_prompt.contains("напрогать")
-            || lower_prompt.contains("писать")
-            || lower_prompt.contains("пописать")
-            || lower_prompt.contains("что такое")
-            || lower_prompt.contains("что значит")
-            || lower_prompt.contains("зачем нужен")
-            || lower_prompt.contains("зачем нужна")
-            || lower_prompt.contains("зачем нужно")
-            || lower_prompt.contains("расскажи")
-            || lower_prompt.contains("в чем разница")
-            || lower_prompt.contains("как устроен")
-            || lower_prompt.contains("объясни")
-            || lower_prompt.contains("поясни")
-            || lower_prompt.contains("как работает");
+        let has_capability_or_question = lower_prompt.contains("С‚С‹ СѓРјРµРµС€СЊ")
+            || lower_prompt.contains("С‚С‹ Р·РЅР°РµС€СЊ")
+            || lower_prompt.contains("С‚С‹ РјРѕР¶РµС€СЊ")
+            || lower_prompt.contains("СѓРјРµРµС€СЊ")
+            || lower_prompt.contains("Р·РЅР°РµС€СЊ")
+            || lower_prompt.contains("РјРѕР¶РµС€СЊ")
+            || lower_prompt.contains("РєРѕРґРёС‚СЊ")
+            || lower_prompt.contains("РїРѕРєРѕРґРёС‚СЊ")
+            || lower_prompt.contains("РїСЂРѕРіР°С‚СЊ")
+            || lower_prompt.contains("РЅР°РїСЂРѕРіР°С‚СЊ")
+            || lower_prompt.contains("РїРёСЃР°С‚СЊ")
+            || lower_prompt.contains("РїРѕРїРёСЃР°С‚СЊ")
+            || lower_prompt.contains("С‡С‚Рѕ С‚Р°РєРѕРµ")
+            || lower_prompt.contains("С‡С‚Рѕ Р·РЅР°С‡РёС‚")
+            || lower_prompt.contains("Р·Р°С‡РµРј РЅСѓР¶РµРЅ")
+            || lower_prompt.contains("Р·Р°С‡РµРј РЅСѓР¶РЅР°")
+            || lower_prompt.contains("Р·Р°С‡РµРј РЅСѓР¶РЅРѕ")
+            || lower_prompt.contains("СЂР°СЃСЃРєР°Р¶Рё")
+            || lower_prompt.contains("РІ С‡РµРј СЂР°Р·РЅРёС†Р°")
+            || lower_prompt.contains("РєР°Рє СѓСЃС‚СЂРѕРµРЅ")
+            || lower_prompt.contains("РѕР±СЉСЏСЃРЅРё")
+            || lower_prompt.contains("РїРѕСЏСЃРЅРё")
+            || lower_prompt.contains("РєР°Рє СЂР°Р±РѕС‚Р°РµС‚");
 
-        let has_code_gen_verb = lower_prompt.contains("напиши")
-            || lower_prompt.contains("сделай")
-            || lower_prompt.contains("реализ")
-            || lower_prompt.contains("создай")
-            || lower_prompt.contains("накоди")
-            || lower_prompt.contains("закоди")
-            || lower_prompt.contains("покажи код")
-            || lower_prompt.contains("пример кода");
+        let has_code_gen_verb = lower_prompt.contains("РЅР°РїРёС€Рё")
+            || lower_prompt.contains("СЃРґРµР»Р°Р№")
+            || lower_prompt.contains("СЂРµР°Р»РёР·")
+            || lower_prompt.contains("СЃРѕР·РґР°Р№")
+            || lower_prompt.contains("РЅР°РєРѕРґРё")
+            || lower_prompt.contains("Р·Р°РєРѕРґРё")
+            || lower_prompt.contains("РїРѕРєР°Р¶Рё РєРѕРґ")
+            || lower_prompt.contains("РїСЂРёРјРµСЂ РєРѕРґР°");
 
         let is_code_meta_question = (
             (detected_lang_opt.is_some() && (has_capability_or_question || lower_prompt.contains("?")))
             || (has_capability_or_question && has_code_subject)
         ) && !has_code_gen_verb
-          && !lower_prompt.contains("напиши код")
-          && !lower_prompt.contains("напиши функцию")
-          && !lower_prompt.contains("напиши алгоритм")
-          && !lower_prompt.contains("напиши реализацию")
-          && !lower_prompt.contains("напиши two sum")
-          && !lower_prompt.contains("напиши бинарный")
-          && !lower_prompt.contains("напиши bfs");
+          && !lower_prompt.contains("РЅР°РїРёС€Рё РєРѕРґ")
+          && !lower_prompt.contains("РЅР°РїРёС€Рё С„СѓРЅРєС†РёСЋ")
+          && !lower_prompt.contains("РЅР°РїРёС€Рё Р°Р»РіРѕСЂРёС‚Рј")
+          && !lower_prompt.contains("РЅР°РїРёС€Рё СЂРµР°Р»РёР·Р°С†РёСЋ")
+          && !lower_prompt.contains("РЅР°РїРёС€Рё two sum")
+          && !lower_prompt.contains("РЅР°РїРёС€Рё Р±РёРЅР°СЂРЅС‹Р№")
+          && !lower_prompt.contains("РЅР°РїРёС€Рё bfs");
 
         let is_code_task_request = (
             has_code_gen_verb
-            || lower_prompt.contains("код для")
+            || lower_prompt.contains("РєРѕРґ РґР»СЏ")
             || lower_prompt.contains("two sum")
-            || lower_prompt.contains("две суммы")
-            || lower_prompt.contains("бинарный поиск")
-            || lower_prompt.contains("двоичный поиск")
+            || lower_prompt.contains("РґРІРµ СЃСѓРјРјС‹")
+            || lower_prompt.contains("Р±РёРЅР°СЂРЅС‹Р№ РїРѕРёСЃРє")
+            || lower_prompt.contains("РґРІРѕРёС‡РЅС‹Р№ РїРѕРёСЃРє")
             || lower_prompt.contains("bfs")
-            || lower_prompt.contains("обход в ширину")
-        ) && (has_code_subject || detected_lang_opt.is_some() || lower_prompt.contains("функци") || lower_prompt.contains("код") || lower_prompt.contains("пример") || lower_prompt.contains("скрипт"))
+            || lower_prompt.contains("РѕР±С…РѕРґ РІ С€РёСЂРёРЅСѓ")
+        ) && (has_code_subject || detected_lang_opt.is_some() || lower_prompt.contains("С„СѓРЅРєС†Рё") || lower_prompt.contains("РєРѕРґ") || lower_prompt.contains("РїСЂРёРјРµСЂ") || lower_prompt.contains("СЃРєСЂРёРїС‚"))
           && !is_code_meta_question
           && !is_smalltalk_status
           && !is_greeting
@@ -1155,21 +1022,21 @@ impl BrainSystem {
 
         // Algorithm synchronization for code generation & speech syntagm
         let (_target_algo_pred, target_algo_ast): (Option<&'static str>, Option<&'static str>) = if is_coding_query {
-            if lower_prompt.contains("two sum") || lower_prompt.contains("две суммы") || query_tokens.contains(&"ast_two_sum") {
+            if lower_prompt.contains("two sum") || lower_prompt.contains("РґРІРµ СЃСѓРјРјС‹") || query_tokens.contains(&"ast_two_sum") {
                 (Some("phr_pred_two_sum_hash"), Some("ast_two_sum"))
-            } else if lower_prompt.contains("бинарн") || lower_prompt.contains("двоичн") || lower_prompt.contains("binary search") || query_tokens.contains(&"ast_bin_search") {
+            } else if lower_prompt.contains("Р±РёРЅР°СЂРЅ") || lower_prompt.contains("РґРІРѕРёС‡РЅ") || lower_prompt.contains("binary search") || query_tokens.contains(&"ast_bin_search") {
                 (Some("phr_pred_bin_search_ptr"), Some("ast_bin_search"))
-            } else if lower_prompt.contains("bfs") || lower_prompt.contains("в ширину") || query_tokens.contains(&"ast_bfs") {
+            } else if lower_prompt.contains("bfs") || lower_prompt.contains("РІ С€РёСЂРёРЅСѓ") || query_tokens.contains(&"ast_bfs") {
                 (Some("phr_pred_bfs_queue"), Some("ast_bfs"))
-            } else if lower_prompt.contains("владен") || lower_prompt.contains("ownership") || query_tokens.contains(&"code_ownership") {
+            } else if lower_prompt.contains("РІР»Р°РґРµРЅ") || lower_prompt.contains("ownership") || query_tokens.contains(&"code_ownership") {
                 (Some("phr_pred_ownership_rust"), Some("ast_ref"))
-            } else if lower_prompt.contains("ветвлен") || lower_prompt.contains("if") || query_tokens.contains(&"ast_if") {
+            } else if lower_prompt.contains("РІРµС‚РІР»РµРЅ") || lower_prompt.contains("if") || query_tokens.contains(&"ast_if") {
                 (Some("phr_pred_if_else_branch"), Some("ast_if"))
             } else if lower_prompt.contains("while") || query_tokens.contains(&"ast_while") {
                 (Some("phr_pred_sem_while"), Some("ast_while"))
-            } else if lower_prompt.contains("цикл") || lower_prompt.contains("for") || query_tokens.contains(&"ast_for") {
+            } else if lower_prompt.contains("С†РёРєР»") || lower_prompt.contains("for") || query_tokens.contains(&"ast_for") {
                 (Some("phr_pred_loop_iteration"), Some("ast_for"))
-            } else if lower_prompt.contains("функци") || query_tokens.contains(&"ast_fn") {
+            } else if lower_prompt.contains("С„СѓРЅРєС†Рё") || query_tokens.contains(&"ast_fn") {
                 (Some("phr_pred_function_contract"), Some("ast_fn"))
             } else {
                 (Some("phr_pred_loop_iteration"), Some("ast_fn"))
@@ -1329,7 +1196,7 @@ impl BrainSystem {
 
         // Top-K (5) Temperature Sampling (T = 0.65) to seed 4 beams with true neural scores
         let sampled_openers = sample_top_k_with_scores(deduplicated_start_scores, 5, 0.65, 4);
-        if lower_prompt.contains("пайтон") {
+        if lower_prompt.contains("РїР°Р№С‚РѕРЅ") {
             println!("DEBUG PY: sampled openers:");
             for o in &sampled_openers {
                 println!("  opener: {} score: {:.2}", o.0, o.1);
@@ -1363,7 +1230,7 @@ impl BrainSystem {
             let snap = self.build_telemetry_snapshot(
                 "Cascade Layer 1: Opener Spikes",
                 &motor_win_1,
-                Some(format!("🧠 [CASCADE L1]: Seeded 4 beams with trunk '{}'", top_sc)),
+                Some(format!("рџ§  [CASCADE L1]: Seeded 4 beams with trunk '{}'", top_sc)),
                 Some("fire".to_string()),
             );
             srv.broadcast(&snap);
@@ -1512,7 +1379,7 @@ impl BrainSystem {
 
                 // Sample top candidates for this beam using Top-K (5) at T = 0.65 with neural scores
                 let top_candidates = sample_top_k_with_scores(deduplicated_candidate_scores.clone(), 5, 0.65, 2);
-                if lower_prompt.contains("пайтон") && beam.concepts[0] == "phr_start_ya_spaykovyy_ii" && depth == 1 {
+                if lower_prompt.contains("РїР°Р№С‚РѕРЅ") && beam.concepts[0] == "phr_start_ya_spaykovyy_ii" && depth == 1 {
                     let mut sorted = deduplicated_candidate_scores.clone();
                     sorted.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
                     println!("DEBUG PY candidates for phr_start_ya_spaykovyy_ii at depth 1:");
@@ -1545,7 +1412,7 @@ impl BrainSystem {
             // Retain top 4 beams by cumulative neural score
             candidate_branches.sort_by(|a, b| b.cumulative_score.partial_cmp(&a.cumulative_score).unwrap_or(std::cmp::Ordering::Equal));
             beams = candidate_branches.into_iter().take(4).collect();
-            if lower_prompt.contains("пайтон") {
+            if lower_prompt.contains("РїР°Р№С‚РѕРЅ") {
                 println!("DEBUG PY beams at depth {}:", depth);
                 for b in &beams {
                     println!("  score: {:.2} -> {:?}", b.cumulative_score, b.concepts);
@@ -1556,7 +1423,7 @@ impl BrainSystem {
                 let snap = self.build_telemetry_snapshot(
                     &format!("Cascade Layer {}: Beam Expansion", depth),
                     &layer_fired_nodes,
-                    Some(format!("🧠 [BEAM LAYER {}]: top path = {}", depth, beams[0].concepts.join(" -> "))),
+                    Some(format!("рџ§  [BEAM LAYER {}]: top path = {}", depth, beams[0].concepts.join(" -> "))),
                     Some("fire".to_string()),
                 );
                 srv.broadcast(&snap);
@@ -1564,7 +1431,7 @@ impl BrainSystem {
             }
         }
 
-        if lower_prompt.contains("пайтон") {
+        if lower_prompt.contains("РїР°Р№С‚РѕРЅ") {
             println!("DEBUG PY: final beams before argmax:");
             for b in &beams {
                 println!("  score: {:.2} -> {:?}", b.cumulative_score, b.concepts);
@@ -1664,60 +1531,60 @@ impl BrainSystem {
             }
             let w_eff = w * (1.0 - fatigue).max(0.05);
             synapse_parts.push(format!(
-                "{} ──► {} (w = {:.2}, w_eff = {:.2}, fatigue = {:.0}%)",
+                "{} в”Ђв”Ђв–є {} (w = {:.2}, w_eff = {:.2}, fatigue = {:.0}%)",
                 from_c, to_c, w, w_eff, fatigue * 100.0
             ));
         }
         let active_synapses_str = synapse_parts.join(", ");
 
         let topic_name = if is_capabilities {
-            "Навыки и возможности [STDP, обучение, код, граф]".to_string()
+            "РќР°РІС‹РєРё Рё РІРѕР·РјРѕР¶РЅРѕСЃС‚Рё [STDP, РѕР±СѓС‡РµРЅРёРµ, РєРѕРґ, РіСЂР°С„]".to_string()
         } else if is_self_identity {
-            "Самоидентификация и архитектура [ИИ, Rust, имя, STDP]".to_string()
+            "РЎР°РјРѕРёРґРµРЅС‚РёС„РёРєР°С†РёСЏ Рё Р°СЂС…РёС‚РµРєС‚СѓСЂР° [РР, Rust, РёРјСЏ, STDP]".to_string()
         } else if is_code_meta_question {
-            if lower_prompt.contains("пайтон") || lower_prompt.contains("python") || lower_prompt.contains("питон")
-                || lower_prompt.contains("rust") || lower_prompt.contains("раст")
-                || lower_prompt.contains("c++") || lower_prompt.contains("cpp") || lower_prompt.contains("плюс") {
-                "Теория и архитектура языков программирования [Python, Rust, C++]".to_string()
+            if lower_prompt.contains("РїР°Р№С‚РѕРЅ") || lower_prompt.contains("python") || lower_prompt.contains("РїРёС‚РѕРЅ")
+                || lower_prompt.contains("rust") || lower_prompt.contains("СЂР°СЃС‚")
+                || lower_prompt.contains("c++") || lower_prompt.contains("cpp") || lower_prompt.contains("РїР»СЋСЃ") {
+                "РўРµРѕСЂРёСЏ Рё Р°СЂС…РёС‚РµРєС‚СѓСЂР° СЏР·С‹РєРѕРІ РїСЂРѕРіСЂР°РјРјРёСЂРѕРІР°РЅРёСЏ [Python, Rust, C++]".to_string()
             } else {
-                "Семантика конструкций кода [переменные, циклы, функции]".to_string()
+                "РЎРµРјР°РЅС‚РёРєР° РєРѕРЅСЃС‚СЂСѓРєС†РёР№ РєРѕРґР° [РїРµСЂРµРјРµРЅРЅС‹Рµ, С†РёРєР»С‹, С„СѓРЅРєС†РёРё]".to_string()
             }
-        } else if lower_prompt.contains("two sum") || lower_prompt.contains("две суммы") {
-            format!("Алгоритм Two Sum на {}", if lower_prompt.contains("rust") || lower_prompt.contains("раст") { "Rust" } else if lower_prompt.contains("python") || lower_prompt.contains("питон") { "Python" } else { "C++" })
-        } else if lower_prompt.contains("бинарн") || lower_prompt.contains("двоичн") || lower_prompt.contains("binary search") {
-            format!("Бинарный поиск O(log N) на {}", if lower_prompt.contains("python") || lower_prompt.contains("питон") { "Python" } else if lower_prompt.contains("rust") || lower_prompt.contains("раст") { "Rust" } else { "C++" })
-        } else if lower_prompt.contains("bfs") || lower_prompt.contains("в ширину") {
-            format!("Поиск в ширину (BFS) на {}", if lower_prompt.contains("rust") || lower_prompt.contains("раст") { "Rust" } else { "Python" })
-        } else if lower_prompt.contains("владен") || lower_prompt.contains("ownership") {
-            "Владение и заимствование ресурсов (Rust)".to_string()
+        } else if lower_prompt.contains("two sum") || lower_prompt.contains("РґРІРµ СЃСѓРјРјС‹") {
+            format!("РђР»РіРѕСЂРёС‚Рј Two Sum РЅР° {}", if lower_prompt.contains("rust") || lower_prompt.contains("СЂР°СЃС‚") { "Rust" } else if lower_prompt.contains("python") || lower_prompt.contains("РїРёС‚РѕРЅ") { "Python" } else { "C++" })
+        } else if lower_prompt.contains("Р±РёРЅР°СЂРЅ") || lower_prompt.contains("РґРІРѕРёС‡РЅ") || lower_prompt.contains("binary search") {
+            format!("Р‘РёРЅР°СЂРЅС‹Р№ РїРѕРёСЃРє O(log N) РЅР° {}", if lower_prompt.contains("python") || lower_prompt.contains("РїРёС‚РѕРЅ") { "Python" } else if lower_prompt.contains("rust") || lower_prompt.contains("СЂР°СЃС‚") { "Rust" } else { "C++" })
+        } else if lower_prompt.contains("bfs") || lower_prompt.contains("РІ С€РёСЂРёРЅСѓ") {
+            format!("РџРѕРёСЃРє РІ С€РёСЂРёРЅСѓ (BFS) РЅР° {}", if lower_prompt.contains("rust") || lower_prompt.contains("СЂР°СЃС‚") { "Rust" } else { "Python" })
+        } else if lower_prompt.contains("РІР»Р°РґРµРЅ") || lower_prompt.contains("ownership") {
+            "Р’Р»Р°РґРµРЅРёРµ Рё Р·Р°РёРјСЃС‚РІРѕРІР°РЅРёРµ СЂРµСЃСѓСЂСЃРѕРІ (Rust)".to_string()
         } else if is_smalltalk_status {
-            "Текущее состояние и дела [дела, стабильность, баланс]".to_string()
+            "РўРµРєСѓС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ Рё РґРµР»Р° [РґРµР»Р°, СЃС‚Р°Р±РёР»СЊРЅРѕСЃС‚СЊ, Р±Р°Р»Р°РЅСЃ]".to_string()
         } else if is_greeting {
-            "Приветствие и готовность к диалогу [привет, контакт]".to_string()
+            "РџСЂРёРІРµС‚СЃС‚РІРёРµ Рё РіРѕС‚РѕРІРЅРѕСЃС‚СЊ Рє РґРёР°Р»РѕРіСѓ [РїСЂРёРІРµС‚, РєРѕРЅС‚Р°РєС‚]".to_string()
         } else if is_open_question {
-            "Открытый вопрос / о себе [мышление, способности, интерес]".to_string()
-        } else if lower_prompt.contains("дума") || lower_prompt.contains("мысл") {
-            "Самоанализ и размышления [думать, сейчас]".to_string()
-        } else if lower_prompt.contains("звезд") || lower_prompt.contains("звёзд") || lower_prompt.contains("космос") {
-            "Строение звёзд и термодинамика [звёзды, космос, газ]".to_string()
-        } else if lower_prompt.contains("сон") || lower_prompt.contains("спят") {
-            "Консолидация памяти и польза сна [сон, память]".to_string()
-        } else if lower_prompt.contains("вода") || lower_prompt.contains("энерг") {
-            "Энергия и круговорот воды [вода, энергия, жизнь]".to_string()
+            "РћС‚РєСЂС‹С‚С‹Р№ РІРѕРїСЂРѕСЃ / Рѕ СЃРµР±Рµ [РјС‹С€Р»РµРЅРёРµ, СЃРїРѕСЃРѕР±РЅРѕСЃС‚Рё, РёРЅС‚РµСЂРµСЃ]".to_string()
+        } else if lower_prompt.contains("РґСѓРјР°") || lower_prompt.contains("РјС‹СЃР»") {
+            "РЎР°РјРѕР°РЅР°Р»РёР· Рё СЂР°Р·РјС‹С€Р»РµРЅРёСЏ [РґСѓРјР°С‚СЊ, СЃРµР№С‡Р°СЃ]".to_string()
+        } else if lower_prompt.contains("Р·РІРµР·Рґ") || lower_prompt.contains("Р·РІС‘Р·Рґ") || lower_prompt.contains("РєРѕСЃРјРѕСЃ") {
+            "РЎС‚СЂРѕРµРЅРёРµ Р·РІС‘Р·Рґ Рё С‚РµСЂРјРѕРґРёРЅР°РјРёРєР° [Р·РІС‘Р·РґС‹, РєРѕСЃРјРѕСЃ, РіР°Р·]".to_string()
+        } else if lower_prompt.contains("СЃРѕРЅ") || lower_prompt.contains("СЃРїСЏС‚") {
+            "РљРѕРЅСЃРѕР»РёРґР°С†РёСЏ РїР°РјСЏС‚Рё Рё РїРѕР»СЊР·Р° СЃРЅР° [СЃРѕРЅ, РїР°РјСЏС‚СЊ]".to_string()
+        } else if lower_prompt.contains("РІРѕРґР°") || lower_prompt.contains("СЌРЅРµСЂРі") {
+            "Р­РЅРµСЂРіРёСЏ Рё РєСЂСѓРіРѕРІРѕСЂРѕС‚ РІРѕРґС‹ [РІРѕРґР°, СЌРЅРµСЂРіРёСЏ, Р¶РёР·РЅСЊ]".to_string()
         } else {
-            format!("Тематический контекст: {}", query_tokens.iter().take(3).copied().collect::<Vec<&str>>().join(" "))
+            format!("РўРµРјР°С‚РёС‡РµСЃРєРёР№ РєРѕРЅС‚РµРєСЃС‚: {}", query_tokens.iter().take(3).copied().collect::<Vec<&str>>().join(" "))
         };
 
         let source_str = if insight_opt.is_some() {
-            "Новый мост инсайта (Creative Synthesis)".to_string()
+            "РќРѕРІС‹Р№ РјРѕСЃС‚ РёРЅСЃР°Р№С‚Р° (Creative Synthesis)".to_string()
         } else if !hippo_context.is_empty() {
-            "Контекст гиппокампа (Recurrent Short-Term Memory)".to_string()
+            "РљРѕРЅС‚РµРєСЃС‚ РіРёРїРїРѕРєР°РјРїР° (Recurrent Short-Term Memory)".to_string()
         } else {
-            "Спайковая память (STDP & Hebbian Plasticity)".to_string()
+            "РЎРїР°Р№РєРѕРІР°СЏ РїР°РјСЏС‚СЊ (STDP & Hebbian Plasticity)".to_string()
         };
 
         let telemetry_trace = format!(
-            "🔍 [ТЕЛЕМЕТРИЯ ЯДРА]:\n• Тема из вопроса: {}\n• Активные синапсы: {}\n• Источник: {}",
+            "рџ”Ќ [РўР•Р›Р•РњР•РўР РРЇ РЇР”Р Рђ]:\nвЂў РўРµРјР° РёР· РІРѕРїСЂРѕСЃР°: {}\nвЂў РђРєС‚РёРІРЅС‹Рµ СЃРёРЅР°РїСЃС‹: {}\nвЂў РСЃС‚РѕС‡РЅРёРє: {}",
             topic_name, active_synapses_str, source_str
         );
 
@@ -1733,218 +1600,7 @@ impl BrainSystem {
         (ru_translation, generated_concepts, insight_opt, telemetry_trace)
     }
 
-    pub fn sleep(&mut self) -> SleepPhaseReport {
-        self.sleep_engine.execute_sleep_phase(
-            &mut self.graph,
-            &mut self.event_bus,
-            &mut self.modules,
-        )
-    }
-
-    pub fn build_telemetry_snapshot(
-        &self,
-        phase: &str,
-        fired_nodes: &[usize],
-        log: Option<String>,
-        log_type: Option<String>,
-    ) -> TelemetrySnapshot {
-        self.build_telemetry_snapshot_with_insight(phase, fired_nodes, log, log_type, None)
-    }
-
-    pub fn build_telemetry_snapshot_with_insight(
-        &self,
-        phase: &str,
-        fired_nodes: &[usize],
-        log: Option<String>,
-        log_type: Option<String>,
-        insight: Option<crate::viz::server::InsightDto>,
-    ) -> TelemetrySnapshot {
-        let stats = self.graph.stats();
-        let fired_set: std::collections::HashSet<usize> = fired_nodes.iter().copied().collect();
-
-        let nodes = self.graph.nodes.iter().enumerate().map(|(id, n)| {
-            crate::viz::server::NodeDto {
-                id,
-                region: format!("{:?}", n.region),
-                label: n.label.clone().unwrap_or_else(|| format!("node_{}", id)),
-                level: n.abstraction_level,
-                potential: n.potential,
-                threshold: n.threshold,
-                is_firing: fired_set.contains(&id),
-            }
-        }).collect();
-
-        // Sample up to 350 active/weighted synapses for smooth 60fps WebGL rendering
-        let mut synapses: Vec<crate::viz::server::SynapseDto> = self.graph.synapses.iter()
-            .filter(|s| s.active)
-            .map(|s| crate::viz::server::SynapseDto {
-                from: s.source,
-                to: s.target,
-                weight: s.weight,
-                is_chunked: s.is_chunked,
-                usage: s.usage_count,
-            })
-            .collect();
-        if synapses.len() > 350 {
-            synapses.sort_by(|a, b| b.usage.cmp(&a.usage));
-            synapses.truncate(350);
-        }
-
-        let spikes: Vec<crate::viz::server::SpikeDto> = fired_nodes.iter().map(|&id| {
-            crate::viz::server::SpikeDto {
-                from: None,
-                to: id,
-                weight: 1.0,
-                is_chunked: self.graph.nodes[id].is_abstract,
-            }
-        }).collect();
-
-        TelemetrySnapshot {
-            tick: self.event_bus.current_tick,
-            phase: phase.to_string(),
-            dopamine: self.modules.dopamine * 100.0,
-            exploration_noise: self.modules.exploration_noise,
-            l1_chunks: stats.level_1_nodes,
-            l2_chunks: stats.level_2_plus_nodes,
-            total_synapses: stats.active_synapses,
-            nodes,
-            synapses,
-            spikes,
-            log,
-            log_type,
-            insight,
-        }
-    }
-
-    /// Active Insight Generation on Knowledge Impasse
-    pub fn synthesize_insight_on_impasse(
-        &mut self,
-        prompt_concepts: &[&str],
-        server: Option<&TelemetryServer>,
-    ) -> Option<crate::viz::server::InsightDto> {
-        if self.modules.associative_nodes.len() < 2 {
-            return None;
-        }
-
-        // 1. Map concept tokens from prompt to candidate nodes in Associative/Sensory core
-        let mut active_nodes = Vec::new();
-        for &c in prompt_concepts {
-            for (idx, node) in self.graph.nodes.iter().enumerate() {
-                if let Some(ref l) = node.label {
-                    if l.contains(c) {
-                        active_nodes.push(idx);
-                        break;
-                    }
-                }
-            }
-        }
-
-        // If less than 2 distinct concept nodes found, pick top activated associative nodes
-        if active_nodes.len() < 2 {
-            let mut assoc_by_potential: Vec<usize> = self.modules.associative_nodes.clone();
-            assoc_by_potential.sort_by(|&a, &b| {
-                self.graph.nodes[b].potential
-                    .partial_cmp(&self.graph.nodes[a].potential)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            for id in assoc_by_potential {
-                if !active_nodes.contains(&id) {
-                    active_nodes.push(id);
-                }
-                if active_nodes.len() >= 2 {
-                    break;
-                }
-            }
-        }
-
-        if active_nodes.len() < 2 {
-            return None;
-        }
-
-        let c1 = active_nodes[0];
-        let c2 = active_nodes[1];
-
-        let label_a = self.graph.nodes[c1].label.clone().unwrap_or_else(|| format!("concept_{}", c1));
-        let label_b = self.graph.nodes[c2].label.clone().unwrap_or_else(|| format!("concept_{}", c2));
-
-        // 2. Lock Motor Cortex against premature ungrounded firing
-        let orig_motor_thresholds: Vec<f32> = self.modules.motor_nodes.iter()
-            .map(|&m| self.graph.nodes[m].threshold)
-            .collect();
-        for &m in &self.modules.motor_nodes {
-            self.graph.nodes[m].threshold = 99.0;
-        }
-
-        let orig_noise = self.modules.exploration_noise;
-        self.modules.exploration_noise = (orig_noise + 0.45).min(0.85);
-
-        if let Some(srv) = server {
-            srv.broadcast(&self.build_telemetry_snapshot(
-                "Awake Impasse Detected",
-                &[c1, c2],
-                Some(format!("[IMPASSE] Knowledge gap between '{}' and '{}'. Initiating Awake Associative Bridging...", label_a, label_b)),
-                Some("prune".to_string()),
-            ));
-            std::thread::sleep(std::time::Duration::from_millis(60));
-        }
-
-        // 3. Associative storming: bidirectional spreading activation counter-waves
-        let mut storming_spikes: Vec<usize> = Vec::new();
-        for tick in 0..40 {
-            if tick % 4 == 0 {
-                self.event_bus.inject_external_spike(c1, 1.4);
-            }
-            if tick % 4 == 2 {
-                self.event_bus.inject_external_spike(c2, 1.4);
-            }
-            let res = self.event_bus.step(&mut self.graph);
-            storming_spikes.extend(&res.fired_nodes);
-        }
-
-        // 4. Find optimal bridging node
-        let bridge_node = self.modules.find_bridge_node(&self.graph, c1, c2)
-            .unwrap_or_else(|| self.modules.associative_nodes[0]);
-        let label_bridge = self.graph.nodes[bridge_node].label.clone()
-            .unwrap_or_else(|| format!("bridge_{}", bridge_node));
-
-        // 5. Form Hypothesis: Wire C1 -> Bridge -> C2
-        self.awake_engine.wire_hypothesis_bridge(&mut self.graph, c1, bridge_node, c2, 1.2);
-
-        // Connect bridge to Motor nodes to guide answer synthesis
-        if let Some(&first_motor) = self.modules.motor_nodes.first() {
-            if self.graph.find_synapse(bridge_node, first_motor).is_none() {
-                self.graph.add_synapse(bridge_node, first_motor, 0.9, 1, 1.0);
-            }
-        }
-
-        // 6. Restore noise and unblock Motor Cortex (no auto-dopamine boost without user confirmation)
-        self.modules.exploration_noise = orig_noise;
-
-        for (idx, &m) in self.modules.motor_nodes.iter().enumerate() {
-            self.graph.nodes[m].threshold = orig_motor_thresholds[idx];
-        }
-
-        let insight = crate::viz::server::InsightDto {
-            concept_a: label_a.clone(),
-            concept_b: label_b.clone(),
-            bridge: label_bridge.clone(),
-            confidence: 0.88,
-        };
-
-        if let Some(srv) = server {
-            srv.broadcast(&self.build_telemetry_snapshot(
-                "Insight Synthesized",
-                &[c1, bridge_node, c2],
-                Some(format!("[INSIGHT] Conceptual bridge synthesized: {} + {} -> {}", label_a, label_b, label_bridge)),
-                Some("chunk".to_string()),
-            ));
-            std::thread::sleep(std::time::Duration::from_millis(80));
-        }
-
-        Some(insight)
-    }
 }
-
 fn evaluate_grid_agent(brain: &mut BrainSystem, env: &mut GridPuzzle, eval_episodes: usize) -> (f32, f32) {
     let mut wins = 0;
     let mut step_sum = 0;
@@ -2006,7 +1662,7 @@ fn train_grid_phase(
 
 fn run_grid_benchmark(server: Option<&TelemetryServer>) {
     println!("================================================================================");
-    println!(" BRAIN-INSPIRED EVENT-DRIVEN AI ENGINE — MULTI-STEP TRANSFER BENCHMARK");
+    println!(" BRAIN-INSPIRED EVENT-DRIVEN AI ENGINE вЂ” MULTI-STEP TRANSFER BENCHMARK");
     println!(" Temporal Credit Assignment | Rule Inversion | Abstract Chunk Reuse");
     println!("================================================================================\n");
 
@@ -2061,7 +1717,7 @@ fn run_grid_benchmark(server: Option<&TelemetryServer>) {
     );
 
     // STAGE 2: Sudden Rule Inversion (Transfer Learning with Preserved Chunks)
-    println!("\n>>> [STAGE 2: Sudden Rule Inversion — Transfer Learning with Preserved Chunks]");
+    println!("\n>>> [STAGE 2: Sudden Rule Inversion вЂ” Transfer Learning with Preserved Chunks]");
     let mut env_stage2 = GridPuzzle::new_stage2_inverted();
     info!(
         "Rule change triggered! Key moved to {:?}, Door moved to {:?}. Graph state is NOT reset!",
@@ -2101,7 +1757,7 @@ fn run_grid_benchmark(server: Option<&TelemetryServer>) {
     }).count();
 
     // STAGE 3: Control Baseline (Blank Brain on Inverted Map)
-    println!("\n>>> [STAGE 3: Control Baseline — Blank Brain from Scratch on Inverted Map]");
+    println!("\n>>> [STAGE 3: Control Baseline вЂ” Blank Brain from Scratch on Inverted Map]");
     let mut fresh_brain = BrainSystem::new_grid();
     let mut env_control = GridPuzzle::new_stage2_inverted();
 
@@ -2220,7 +1876,7 @@ fn run_text_benchmark(
     is_train_mega: bool,
 ) {
     println!("================================================================================");
-    println!(" BRAIN-INSPIRED EVENT-DRIVEN AI ENGINE — TEXT STREAM & HIERARCHICAL CHUNKING");
+    println!(" BRAIN-INSPIRED EVENT-DRIVEN AI ENGINE вЂ” TEXT STREAM & HIERARCHICAL CHUNKING");
     println!(" Self-Organizing Morpho-Syntactic Chunking | Predictive Coding | Next-Char Gen");
     println!("================================================================================\n");
 
@@ -2310,15 +1966,15 @@ fn run_text_benchmark(
     // Branch A1: Pure Concept Mind Training (--train-dialogue / --train-concepts / --train-baby / --train-natural / --train-school)
     if train_concepts {
         let stage_title = if is_train_mega {
-            "DEVELOPMENT STAGE 4: MEGA COGNITIVE TRAINING — AST CODE & NATURAL DIALOGUE (50,000+ CHAINS, 45,000+ SYNAPSES)"
+            "DEVELOPMENT STAGE 4: MEGA COGNITIVE TRAINING вЂ” AST CODE & NATURAL DIALOGUE (50,000+ CHAINS, 45,000+ SYNAPSES)"
         } else if is_train_school {
-            "DEVELOPMENT STAGE 3: SCHOOL CURRICULUM TRAINING — RUST, PYTHON, C++ & ALGORITHMS"
+            "DEVELOPMENT STAGE 3: SCHOOL CURRICULUM TRAINING вЂ” RUST, PYTHON, C++ & ALGORITHMS"
         } else if is_train_natural {
-            "DEVELOPMENT STAGE 2: NATURAL MIND TRAINING — VARIANT LIVE DIALOGUE (1 200+ CONCEPTS)"
+            "DEVELOPMENT STAGE 2: NATURAL MIND TRAINING вЂ” VARIANT LIVE DIALOGUE (1 200+ CONCEPTS)"
         } else if is_train_baby {
-            "DEVELOPMENT STAGE 1: BABY MIND TRAINING — LIVE CONVERSATIONAL DIALOGUE"
+            "DEVELOPMENT STAGE 1: BABY MIND TRAINING вЂ” LIVE CONVERSATIONAL DIALOGUE"
         } else {
-            "TRAINING WORD/CONCEPT-LEVEL SPIKING COGNITIVE GRAPH — 1200+ ROOTS"
+            "TRAINING WORD/CONCEPT-LEVEL SPIKING COGNITIVE GRAPH вЂ” 1200+ ROOTS"
         };
         println!("\n================================================================================");
         println!(">>> [{}]", stage_title);
@@ -2385,28 +2041,28 @@ fn run_text_benchmark(
 
         let test_queries: &[&str] = if is_train_mega {
             &[
-                "привет, как дела?",
-                "о чём ты сейчас думаешь?",
-                "Напиши Two Sum на Rust",
-                "А как сделать бинарный поиск на Python?",
+                "РїСЂРёРІРµС‚, РєР°Рє РґРµР»Р°?",
+                "Рѕ С‡С‘Рј С‚С‹ СЃРµР№С‡Р°СЃ РґСѓРјР°РµС€СЊ?",
+                "РќР°РїРёС€Рё Two Sum РЅР° Rust",
+                "Рђ РєР°Рє СЃРґРµР»Р°С‚СЊ Р±РёРЅР°СЂРЅС‹Р№ РїРѕРёСЃРє РЅР° Python?",
             ]
         } else if is_train_school {
             &[
-                "привет",
-                "как дела",
-                "Что такое переменная и память?",
-                "Как работает условие if else?",
-                "Как работает владение (Ownership) в Rust?",
-                "Напиши бинарный поиск (Binary Search)",
+                "РїСЂРёРІРµС‚",
+                "РєР°Рє РґРµР»Р°",
+                "Р§С‚Рѕ С‚Р°РєРѕРµ РїРµСЂРµРјРµРЅРЅР°СЏ Рё РїР°РјСЏС‚СЊ?",
+                "РљР°Рє СЂР°Р±РѕС‚Р°РµС‚ СѓСЃР»РѕРІРёРµ if else?",
+                "РљР°Рє СЂР°Р±РѕС‚Р°РµС‚ РІР»Р°РґРµРЅРёРµ (Ownership) РІ Rust?",
+                "РќР°РїРёС€Рё Р±РёРЅР°СЂРЅС‹Р№ РїРѕРёСЃРє (Binary Search)",
             ]
         } else {
             &[
-                "привет",
-                "привет",
-                "как дела",
-                "что ты любишь делать?",
-                "почему ты так думаешь?",
-                "расскажи про космос и звёзды",
+                "РїСЂРёРІРµС‚",
+                "РїСЂРёРІРµС‚",
+                "РєР°Рє РґРµР»Р°",
+                "С‡С‚Рѕ С‚С‹ Р»СЋР±РёС€СЊ РґРµР»Р°С‚СЊ?",
+                "РїРѕС‡РµРјСѓ С‚С‹ С‚Р°Рє РґСѓРјР°РµС€СЊ?",
+                "СЂР°СЃСЃРєР°Р¶Рё РїСЂРѕ РєРѕСЃРјРѕСЃ Рё Р·РІС‘Р·РґС‹",
             ]
         };
 
@@ -2414,7 +2070,7 @@ fn run_text_benchmark(
             let (ru_ans, chain, insight, telemetry_trace) = brain.generate_concept_dialogue_viz(q, &mut concept_codec, 8, 0.45, None);
             println!("\n[USER]: \"{}\"", q);
             if let Some(ref ins) = insight {
-                println!("  [INSIGHT CARD]: ✨ {} + {} ──► {} (confidence: {:.0}%)", ins.concept_a, ins.concept_b, ins.bridge, ins.confidence * 100.0);
+                println!("  [INSIGHT CARD]: вњЁ {} + {} в”Ђв”Ђв–є {} (confidence: {:.0}%)", ins.concept_a, ins.concept_b, ins.bridge, ins.confidence * 100.0);
             }
             println!("  [THOUGHT CHAIN]: {}", chain.join(" -> "));
             println!("  [TELEMETRY]:\n{}", telemetry_trace);
@@ -2690,14 +2346,14 @@ fn run_text_benchmark(
                         }
                         brain.last_prompt_nodes = prompt_nodes;
 
-                        // 1. Fact Learning from user ("Запомни: ...", "X состоит из Y", "X — это Y", etc.)
-                        let is_memory_instruction = lower_text.contains("запомни") || lower_text.contains("помни");
-                        let is_fact_pattern = lower_text.contains("состоит из")
-                            || lower_text.contains("состоят из")
-                            || lower_text.contains(" — это ")
-                            || lower_text.contains(" - это ")
-                            || lower_text.contains(" это ")
-                            || lower_text.contains("является");
+                        // 1. Fact Learning from user ("Р—Р°РїРѕРјРЅРё: ...", "X СЃРѕСЃС‚РѕРёС‚ РёР· Y", "X вЂ” СЌС‚Рѕ Y", etc.)
+                        let is_memory_instruction = lower_text.contains("Р·Р°РїРѕРјРЅРё") || lower_text.contains("РїРѕРјРЅРё");
+                        let is_fact_pattern = lower_text.contains("СЃРѕСЃС‚РѕРёС‚ РёР·")
+                            || lower_text.contains("СЃРѕСЃС‚РѕСЏС‚ РёР·")
+                            || lower_text.contains(" вЂ” СЌС‚Рѕ ")
+                            || lower_text.contains(" - СЌС‚Рѕ ")
+                            || lower_text.contains(" СЌС‚Рѕ ")
+                            || lower_text.contains("СЏРІР»СЏРµС‚СЃСЏ");
 
                         if is_memory_instruction || is_fact_pattern {
                             let pure_fact_tokens: Vec<&str> = concept_query
@@ -2731,22 +2387,22 @@ fn run_text_benchmark(
                         }
 
                         // 2. User feedback via text in chat
-                        let is_explicit_praise = lower_text.contains("молодец")
-                            || lower_text.contains("отлично")
-                            || lower_text.contains("супер")
-                            || lower_text.contains("верно")
-                            || lower_text.contains("правильно")
-                            || lower_text.contains("умница")
-                            || lower_text.contains("красавчик")
-                            || lower_text.contains("браво");
+                        let is_explicit_praise = lower_text.contains("РјРѕР»РѕРґРµС†")
+                            || lower_text.contains("РѕС‚Р»РёС‡РЅРѕ")
+                            || lower_text.contains("СЃСѓРїРµСЂ")
+                            || lower_text.contains("РІРµСЂРЅРѕ")
+                            || lower_text.contains("РїСЂР°РІРёР»СЊРЅРѕ")
+                            || lower_text.contains("СѓРјРЅРёС†Р°")
+                            || lower_text.contains("РєСЂР°СЃР°РІС‡РёРє")
+                            || lower_text.contains("Р±СЂР°РІРѕ");
 
-                        let is_explicit_criticism = lower_text.contains("неправильно")
-                            || lower_text.contains("бред")
-                            || lower_text.contains("ошибка")
-                            || lower_text.contains("не то")
-                            || lower_text.contains("неверно")
-                            || lower_text.contains("глупост")
-                            || lower_text.contains("чушь");
+                        let is_explicit_criticism = lower_text.contains("РЅРµРїСЂР°РІРёР»СЊРЅРѕ")
+                            || lower_text.contains("Р±СЂРµРґ")
+                            || lower_text.contains("РѕС€РёР±РєР°")
+                            || lower_text.contains("РЅРµ С‚Рѕ")
+                            || lower_text.contains("РЅРµРІРµСЂРЅРѕ")
+                            || lower_text.contains("РіР»СѓРїРѕСЃС‚")
+                            || lower_text.contains("С‡СѓС€СЊ");
 
                         if is_explicit_praise {
                             brain.modules.dopamine = 1.85;
@@ -2820,68 +2476,68 @@ fn run_text_benchmark(
 
                         // Split code queries into meta/theory questions vs explicit task requests
                         let detected_target_lang = crate::env::concept_lang::detect_target_language(&lower_text);
-                        let has_code_verb_or_marker = lower_text.contains("кодить")
-                            || lower_text.contains("покодить")
-                            || lower_text.contains("прогать")
-                            || lower_text.contains("напрогать")
-                            || lower_text.contains("накодить")
-                            || lower_text.contains("закодить")
-                            || lower_text.contains("код")
-                            || lower_text.contains("скрипт")
-                            || lower_text.contains("функци")
-                            || lower_text.contains("алгоритм");
+                        let has_code_verb_or_marker = lower_text.contains("РєРѕРґРёС‚СЊ")
+                            || lower_text.contains("РїРѕРєРѕРґРёС‚СЊ")
+                            || lower_text.contains("РїСЂРѕРіР°С‚СЊ")
+                            || lower_text.contains("РЅР°РїСЂРѕРіР°С‚СЊ")
+                            || lower_text.contains("РЅР°РєРѕРґРёС‚СЊ")
+                            || lower_text.contains("Р·Р°РєРѕРґРёС‚СЊ")
+                            || lower_text.contains("РєРѕРґ")
+                            || lower_text.contains("СЃРєСЂРёРїС‚")
+                            || lower_text.contains("С„СѓРЅРєС†Рё")
+                            || lower_text.contains("Р°Р»РіРѕСЂРёС‚Рј");
 
                         let is_code_meta = (
                             (detected_target_lang.is_some() || has_code_verb_or_marker)
                             && (
-                                lower_text.contains("ты умеешь")
-                                || lower_text.contains("ты знаешь")
-                                || lower_text.contains("ты можешь")
-                                || lower_text.contains("умеешь")
-                                || lower_text.contains("знаешь")
-                                || lower_text.contains("можешь")
-                                || lower_text.contains("что такое")
-                                || lower_text.contains("что значит")
-                                || lower_text.contains("зачем нужен")
-                                || lower_text.contains("зачем нужна")
-                                || lower_text.contains("зачем нужно")
-                                || lower_text.contains("расскажи")
-                                || lower_text.contains("в чем разница")
-                                || lower_text.contains("как устроен")
-                                || lower_text.contains("объясни")
-                                || lower_text.contains("поясни")
-                                || lower_text.contains("как работает")
+                                lower_text.contains("С‚С‹ СѓРјРµРµС€СЊ")
+                                || lower_text.contains("С‚С‹ Р·РЅР°РµС€СЊ")
+                                || lower_text.contains("С‚С‹ РјРѕР¶РµС€СЊ")
+                                || lower_text.contains("СѓРјРµРµС€СЊ")
+                                || lower_text.contains("Р·РЅР°РµС€СЊ")
+                                || lower_text.contains("РјРѕР¶РµС€СЊ")
+                                || lower_text.contains("С‡С‚Рѕ С‚Р°РєРѕРµ")
+                                || lower_text.contains("С‡С‚Рѕ Р·РЅР°С‡РёС‚")
+                                || lower_text.contains("Р·Р°С‡РµРј РЅСѓР¶РµРЅ")
+                                || lower_text.contains("Р·Р°С‡РµРј РЅСѓР¶РЅР°")
+                                || lower_text.contains("Р·Р°С‡РµРј РЅСѓР¶РЅРѕ")
+                                || lower_text.contains("СЂР°СЃСЃРєР°Р¶Рё")
+                                || lower_text.contains("РІ С‡РµРј СЂР°Р·РЅРёС†Р°")
+                                || lower_text.contains("РєР°Рє СѓСЃС‚СЂРѕРµРЅ")
+                                || lower_text.contains("РѕР±СЉСЏСЃРЅРё")
+                                || lower_text.contains("РїРѕСЏСЃРЅРё")
+                                || lower_text.contains("РєР°Рє СЂР°Р±РѕС‚Р°РµС‚")
                                 || lower_text.contains("?")
                             )
-                        ) && !lower_text.contains("напиши")
-                          && !lower_text.contains("сделай")
-                          && !lower_text.contains("реализ")
-                          && !lower_text.contains("создай")
-                          && !lower_text.contains("покажи код");
+                        ) && !lower_text.contains("РЅР°РїРёС€Рё")
+                          && !lower_text.contains("СЃРґРµР»Р°Р№")
+                          && !lower_text.contains("СЂРµР°Р»РёР·")
+                          && !lower_text.contains("СЃРѕР·РґР°Р№")
+                          && !lower_text.contains("РїРѕРєР°Р¶Рё РєРѕРґ");
 
                         let is_code_request = (
-                            lower_text.contains("напиши")
-                            || lower_text.contains("реализ")
-                            || lower_text.contains("сделай функцию")
-                            || lower_text.contains("создай функцию")
-                            || lower_text.contains("код для")
+                            lower_text.contains("РЅР°РїРёС€Рё")
+                            || lower_text.contains("СЂРµР°Р»РёР·")
+                            || lower_text.contains("СЃРґРµР»Р°Р№ С„СѓРЅРєС†РёСЋ")
+                            || lower_text.contains("СЃРѕР·РґР°Р№ С„СѓРЅРєС†РёСЋ")
+                            || lower_text.contains("РєРѕРґ РґР»СЏ")
                             || lower_text.contains("two sum")
-                            || lower_text.contains("две суммы")
-                            || lower_text.contains("бинарный поиск")
-                            || lower_text.contains("двоичный поиск")
+                            || lower_text.contains("РґРІРµ СЃСѓРјРјС‹")
+                            || lower_text.contains("Р±РёРЅР°СЂРЅС‹Р№ РїРѕРёСЃРє")
+                            || lower_text.contains("РґРІРѕРёС‡РЅС‹Р№ РїРѕРёСЃРє")
                             || lower_text.contains("bfs")
-                            || lower_text.contains("обход в ширину")
-                            || ((lower_text.contains("код") || lower_text.contains("функци") || lower_text.contains("пример") || lower_text.contains("скрипт"))
-                                && (lower_text.contains("напиш") || lower_text.contains("сделай") || lower_text.contains("покажи") || lower_text.contains("дай")))
+                            || lower_text.contains("РѕР±С…РѕРґ РІ С€РёСЂРёРЅСѓ")
+                            || ((lower_text.contains("РєРѕРґ") || lower_text.contains("С„СѓРЅРєС†Рё") || lower_text.contains("РїСЂРёРјРµСЂ") || lower_text.contains("СЃРєСЂРёРїС‚"))
+                                && (lower_text.contains("РЅР°РїРёС€") || lower_text.contains("СЃРґРµР»Р°Р№") || lower_text.contains("РїРѕРєР°Р¶Рё") || lower_text.contains("РґР°Р№")))
                         ) && !is_code_meta
-                          && !lower_text.contains("что делаешь")
-                          && !lower_text.contains("чем занят")
-                          && !lower_text.contains("как дела")
-                          && !lower_text.contains("что ты умеешь")
-                          && !lower_text.contains("что умеешь")
-                          && !lower_text.contains("твои навыки")
-                          && !lower_text.contains("чем можешь помочь")
-                          && !lower_text.contains("на что ты способен");
+                          && !lower_text.contains("С‡С‚Рѕ РґРµР»Р°РµС€СЊ")
+                          && !lower_text.contains("С‡РµРј Р·Р°РЅСЏС‚")
+                          && !lower_text.contains("РєР°Рє РґРµР»Р°")
+                          && !lower_text.contains("С‡С‚Рѕ С‚С‹ СѓРјРµРµС€СЊ")
+                          && !lower_text.contains("С‡С‚Рѕ СѓРјРµРµС€СЊ")
+                          && !lower_text.contains("С‚РІРѕРё РЅР°РІС‹РєРё")
+                          && !lower_text.contains("С‡РµРј РјРѕР¶РµС€СЊ РїРѕРјРѕС‡СЊ")
+                          && !lower_text.contains("РЅР° С‡С‚Рѕ С‚С‹ СЃРїРѕСЃРѕР±РµРЅ");
 
                         if is_code_request {
                             let concepts_chain_strs: Vec<&str> = concepts_chain.iter().map(|s| s.as_str()).collect();
@@ -2899,7 +2555,7 @@ fn run_text_benchmark(
                         }
 
                         let thought_chain = concepts_chain.join(" -> ");
-                        let full_display = format!("{}\n🧠 [THOUGHT CHAIN]: {}\n{}", ru_response, thought_chain, telemetry_trace);
+                        let full_display = format!("{}\nрџ§  [THOUGHT CHAIN]: {}\n{}", ru_response, thought_chain, telemetry_trace);
 
                         info!("Autonomous completion: {}", full_display);
                         srv.broadcast(&brain.build_telemetry_snapshot_with_insight(
@@ -3003,7 +2659,7 @@ fn run_text_benchmark(
                                 }
                             }
                             brain.awake_engine.apply_delayed_feedback(&mut brain.graph, &mut brain.modules, 1.0, 0.85);
-                            let msg = "👍 [ПОХВАЛА ПОЛЬЗОВАТЕЛЯ]: Дофамин повышен до 185%, синапсы ответа подкреплены (+0.35)".to_string();
+                            let msg = "рџ‘Ќ [РџРћРҐР’РђР›Рђ РџРћР›Р¬Р—РћР’РђРўР•Р›РЇ]: Р”РѕС„Р°РјРёРЅ РїРѕРІС‹С€РµРЅ РґРѕ 185%, СЃРёРЅР°РїСЃС‹ РѕС‚РІРµС‚Р° РїРѕРґРєСЂРµРїР»РµРЅС‹ (+0.35)".to_string();
                             info!("{}", msg);
                             srv.broadcast(&brain.build_telemetry_snapshot("User Feedback: Praise", &brain.last_response_nodes, Some(msg), Some("reward".to_string())));
                         } else {
@@ -3019,7 +2675,7 @@ fn run_text_benchmark(
                                 }
                             }
                             brain.awake_engine.apply_delayed_feedback(&mut brain.graph, &mut brain.modules, -1.0, 0.85);
-                            let msg = "👎 [ОШИБКА ОТ ПОЛЬЗОВАТЕЛЯ]: Дофамин снижен до 40%, синапсы ослаблены (-0.40), наложена усталость".to_string();
+                            let msg = "рџ‘Ћ [РћРЁРР‘РљРђ РћРў РџРћР›Р¬Р—РћР’РђРўР•Р›РЇ]: Р”РѕС„Р°РјРёРЅ СЃРЅРёР¶РµРЅ РґРѕ 40%, СЃРёРЅР°РїСЃС‹ РѕСЃР»Р°Р±Р»РµРЅС‹ (-0.40), РЅР°Р»РѕР¶РµРЅР° СѓСЃС‚Р°Р»РѕСЃС‚СЊ".to_string();
                             info!("{}", msg);
                             srv.broadcast(&brain.build_telemetry_snapshot("User Feedback: Error", &brain.last_response_nodes, Some(msg), Some("fire".to_string())));
                         }
@@ -3277,7 +2933,7 @@ mod tests {
         brain.equalize_syntagm_weights(&codec);
 
         // Test casual greeting handling:
-        let q_greet = "Привет";
+        let q_greet = "РџСЂРёРІРµС‚";
         let (ru_greet, chain_greet, _, _) = brain.generate_concept_dialogue_viz(q_greet, &mut codec, 6, 0.45, None);
         println!("\n>>> Q_GREET: {}", q_greet);
         println!(">>> CHAIN GREET: {}", chain_greet.join(" -> "));
@@ -3286,35 +2942,35 @@ mod tests {
         assert!(!chain_greet.contains(&"phr_pred_razbirayus_v_svyazyah".to_string()), "Greeting must not attach unrelated reasoning predicates");
         assert!(!chain_greet.contains(&"phr_end_a_kak_ty_dumaesh".to_string()), "Greeting must not ask philosophical questions");
         assert!(
-            ru_greet.to_lowercase().contains("привет") || ru_greet.to_lowercase().contains("когнитивный движок") || ru_greet.to_lowercase().contains("здравствуй") || ru_greet.to_lowercase().contains("друг") || ru_greet.to_lowercase().contains("я"),
+            ru_greet.to_lowercase().contains("РїСЂРёРІРµС‚") || ru_greet.to_lowercase().contains("РєРѕРіРЅРёС‚РёРІРЅС‹Р№ РґРІРёР¶РѕРє") || ru_greet.to_lowercase().contains("Р·РґСЂР°РІСЃС‚РІСѓР№") || ru_greet.to_lowercase().contains("РґСЂСѓРі") || ru_greet.to_lowercase().contains("СЏ"),
             "Greeting response must contain welcoming/identifying words, got: '{}'",
             ru_greet
         );
 
         // Test casual state/mood question handling (must not repeat greeting!):
-        let q_mood = "как дела";
+        let q_mood = "РєР°Рє РґРµР»Р°";
         let (ru_mood, chain_mood, _, _) = brain.generate_concept_dialogue_viz(q_mood, &mut codec, 6, 0.45, None);
         println!("\n>>> Q_MOOD: {}", q_mood);
         println!(">>> CHAIN MOOD: {}", chain_mood.join(" -> "));
         println!(">>> RU MOOD: {}", ru_mood);
-        assert!(!ru_mood.starts_with("Привет!"), "Response to 'как дела' must not start with 'Привет!', got: '{}'", ru_mood);
-        assert!(!chain_mood.contains(&"phr_start_privet".to_string()), "Chain for 'как дела' must not contain phr_start_privet");
+        assert!(!ru_mood.starts_with("РџСЂРёРІРµС‚!"), "Response to 'РєР°Рє РґРµР»Р°' must not start with 'РџСЂРёРІРµС‚!', got: '{}'", ru_mood);
+        assert!(!chain_mood.contains(&"phr_start_privet".to_string()), "Chain for 'РєР°Рє РґРµР»Р°' must not contain phr_start_privet");
 
         // Test follow-up state question (must not repeat previous syntagms due to recent phrase buffer):
-        let q_mood2 = "как твои дела";
+        let q_mood2 = "РєР°Рє С‚РІРѕРё РґРµР»Р°";
         let (ru_mood2, chain_mood2, _, _) = brain.generate_concept_dialogue_viz(q_mood2, &mut codec, 6, 0.45, None);
         println!("\n>>> Q_MOOD2: {}", q_mood2);
         println!(">>> CHAIN MOOD2: {}", chain_mood2.join(" -> "));
         println!(">>> RU MOOD2: {}", ru_mood2);
         assert_ne!(chain_mood[0], chain_mood2[0], "Follow-up state response should use different opener due to repetition penalty");
 
-        let q1 = "Привет, кто ты и как ты думаешь?";
+        let q1 = "РџСЂРёРІРµС‚, РєС‚Рѕ С‚С‹ Рё РєР°Рє С‚С‹ РґСѓРјР°РµС€СЊ?";
         let (ru_1, chain_1, insight_1, _) = brain.generate_concept_dialogue_viz(q1, &mut codec, 12, 0.45, None);
         println!("\n>>> Q1: {}", q1);
         println!(">>> CHAIN 1: {}", chain_1.join(" -> "));
         println!(">>> RU 1: {}", ru_1);
         if let Some(ref ins) = insight_1 {
-            println!(">>> INSIGHT 1: ✨ {} + {} ──► {}", ins.concept_a, ins.concept_b, ins.bridge);
+            println!(">>> INSIGHT 1: вњЁ {} + {} в”Ђв”Ђв–є {}", ins.concept_a, ins.concept_b, ins.bridge);
         }
         assert!(!ru_1.is_empty());
         assert!(!chain_1.is_empty());
@@ -3322,13 +2978,13 @@ mod tests {
             assert_ne!(chain_1[w], chain_1[w + 1], "Chain must not have consecutive duplicates");
         }
 
-        let q2 = "Человек хочет энергию и воду, что делать?";
+        let q2 = "Р§РµР»РѕРІРµРє С…РѕС‡РµС‚ СЌРЅРµСЂРіРёСЋ Рё РІРѕРґСѓ, С‡С‚Рѕ РґРµР»Р°С‚СЊ?";
         let (ru_2, chain_2, insight_2, _) = brain.generate_concept_dialogue_viz(q2, &mut codec, 12, 0.45, None);
         println!("\n>>> Q2: {}", q2);
         println!(">>> CHAIN 2: {}", chain_2.join(" -> "));
         println!(">>> RU 2: {}", ru_2);
         if let Some(ref ins) = insight_2 {
-            println!(">>> INSIGHT 2: ✨ {} + {} ──► {}", ins.concept_a, ins.concept_b, ins.bridge);
+            println!(">>> INSIGHT 2: вњЁ {} + {} в”Ђв”Ђв–є {}", ins.concept_a, ins.concept_b, ins.bridge);
         }
         assert!(!ru_2.is_empty());
         assert!(!chain_2.is_empty());
@@ -3336,13 +2992,13 @@ mod tests {
             assert_ne!(chain_2[w], chain_2[w + 1]);
         }
 
-        let q3 = "Почему сон помогает придумывать идеи?";
+        let q3 = "РџРѕС‡РµРјСѓ СЃРѕРЅ РїРѕРјРѕРіР°РµС‚ РїСЂРёРґСѓРјС‹РІР°С‚СЊ РёРґРµРё?";
         let (ru_3, chain_3, insight_3, _) = brain.generate_concept_dialogue_viz(q3, &mut codec, 12, 0.45, None);
         println!("\n>>> Q3: {}", q3);
         println!(">>> CHAIN 3: {}", chain_3.join(" -> "));
         println!(">>> RU 3: {}", ru_3);
         if let Some(ref ins) = insight_3 {
-            println!(">>> INSIGHT 3: ✨ {} + {} ──► {}", ins.concept_a, ins.concept_b, ins.bridge);
+            println!(">>> INSIGHT 3: вњЁ {} + {} в”Ђв”Ђв–є {}", ins.concept_a, ins.concept_b, ins.bridge);
         }
         assert!(!ru_3.is_empty());
         assert!(!chain_3.is_empty());
@@ -3350,17 +3006,17 @@ mod tests {
             assert_ne!(chain_3[w], chain_3[w + 1]);
         }
 
-        // Test casual question "что делаешь" (must NOT trigger code or AST tokens):
-        let q_casual = "что делаешь";
+        // Test casual question "С‡С‚Рѕ РґРµР»Р°РµС€СЊ" (must NOT trigger code or AST tokens):
+        let q_casual = "С‡С‚Рѕ РґРµР»Р°РµС€СЊ";
         let (ru_casual, chain_casual, _, _) = brain.generate_concept_dialogue_viz(q_casual, &mut codec, 6, 0.45, None);
         println!("\n>>> Q_CASUAL: {}", q_casual);
         println!(">>> CHAIN CASUAL: {}", chain_casual.join(" -> "));
         println!(">>> RU CASUAL: {}", ru_casual);
-        assert!(!ru_casual.contains("```"), "Casual question 'что делаешь' must NOT trigger code block");
+        assert!(!ru_casual.contains("```"), "Casual question 'С‡С‚Рѕ РґРµР»Р°РµС€СЊ' must NOT trigger code block");
         assert!(!chain_casual.iter().any(|c| c.starts_with("ast_") || c.starts_with("lang_")), "Casual question must not contain AST tokens");
 
-        // Test capabilities question "что ты умеешь" (must activate capabilities syntagms and NOT trigger code block):
-        let q_cap = "что ты умеешь";
+        // Test capabilities question "С‡С‚Рѕ С‚С‹ СѓРјРµРµС€СЊ" (must activate capabilities syntagms and NOT trigger code block):
+        let q_cap = "С‡С‚Рѕ С‚С‹ СѓРјРµРµС€СЊ";
         let (ru_cap, chain_cap, _, _) = brain.generate_concept_dialogue_viz(q_cap, &mut codec, 6, 0.45, None);
         println!("\n>>> Q_CAP: {}", q_cap);
         println!(">>> CHAIN CAP: {}", chain_cap.join(" -> "));
@@ -3372,44 +3028,44 @@ mod tests {
         );
         assert!(!ru_cap.contains(",,"), "Should not contain double commas: '{}'", ru_cap);
 
-        // Test explicit code request "напиши Two Sum на Rust":
-        let q_code = "напиши Two Sum на Rust";
+        // Test explicit code request "РЅР°РїРёС€Рё Two Sum РЅР° Rust":
+        let q_code = "РЅР°РїРёС€Рё Two Sum РЅР° Rust";
         let (ru_code, chain_code, _, _) = brain.generate_concept_dialogue_viz(q_code, &mut codec, 12, 0.45, None);
         println!("\n>>> Q_CODE: {}", q_code);
         println!(">>> CHAIN CODE: {}", chain_code.join(" -> "));
         println!(">>> RU CODE: {}", ru_code);
         assert!(chain_code.iter().any(|c| c.starts_with("ast_") || c.starts_with("phr_pred_two_sum")), "Code request must activate code syntagm");
 
-        // Test meta question on Python: "ты умеешь писать на пайтоне?"
-        let q_py = "ты умеешь писать на пайтоне?";
+        // Test meta question on Python: "С‚С‹ СѓРјРµРµС€СЊ РїРёСЃР°С‚СЊ РЅР° РїР°Р№С‚РѕРЅРµ?"
+        let q_py = "С‚С‹ СѓРјРµРµС€СЊ РїРёСЃР°С‚СЊ РЅР° РїР°Р№С‚РѕРЅРµ?";
         let (ru_py, chain_py, _, _) = brain.generate_concept_dialogue_viz(q_py, &mut codec, 6, 0.45, None);
         println!("\n>>> Q_PY: {}", q_py);
         println!(">>> CHAIN PY: {}", chain_py.join(" -> "));
         println!(">>> RU PY: {}", ru_py);
-        assert!(!ru_py.contains("```"), "Meta question 'ты умеешь писать на пайтоне?' must NOT contain code block, got: '{}'", ru_py);
+        assert!(!ru_py.contains("```"), "Meta question 'С‚С‹ СѓРјРµРµС€СЊ РїРёСЃР°С‚СЊ РЅР° РїР°Р№С‚РѕРЅРµ?' must NOT contain code block, got: '{}'", ru_py);
         assert!(!chain_py.contains(&"phr_pred_two_sum_hash".to_string()), "Meta question must NOT fall back to Two Sum");
         assert!(chain_py.contains(&"phr_pred_lang_python_info".to_string()), "Meta question must activate phr_pred_lang_python_info, got: {:?}", chain_py);
 
-        // Test meta question on code semantics: "что такое цикл for?"
-        let q_for = "что такое цикл for?";
+        // Test meta question on code semantics: "С‡С‚Рѕ С‚Р°РєРѕРµ С†РёРєР» for?"
+        let q_for = "С‡С‚Рѕ С‚Р°РєРѕРµ С†РёРєР» for?";
         let (ru_for, chain_for, _, _) = brain.generate_concept_dialogue_viz(q_for, &mut codec, 6, 0.45, None);
         println!("\n>>> Q_FOR: {}", q_for);
         println!(">>> CHAIN FOR: {}", chain_for.join(" -> "));
         println!(">>> RU FOR: {}", ru_for);
-        assert!(!ru_for.contains("```"), "Meta question 'что такое цикл for?' must NOT contain code block, got: '{}'", ru_for);
+        assert!(!ru_for.contains("```"), "Meta question 'С‡С‚Рѕ С‚Р°РєРѕРµ С†РёРєР» for?' must NOT contain code block, got: '{}'", ru_for);
         assert!(chain_for.contains(&"phr_pred_sem_for".to_string()), "Meta question must activate phr_pred_sem_for, got: {:?}", chain_for);
 
-        // Test meta question on variable: "что такое переменная?"
-        let q_var = "что такое переменная?";
+        // Test meta question on variable: "С‡С‚Рѕ С‚Р°РєРѕРµ РїРµСЂРµРјРµРЅРЅР°СЏ?"
+        let q_var = "С‡С‚Рѕ С‚Р°РєРѕРµ РїРµСЂРµРјРµРЅРЅР°СЏ?";
         let (ru_var, chain_var, _, _) = brain.generate_concept_dialogue_viz(q_var, &mut codec, 6, 0.45, None);
         println!("\n>>> Q_VAR: {}", q_var);
         println!(">>> CHAIN VAR: {}", chain_var.join(" -> "));
         println!(">>> RU VAR: {}", ru_var);
-        assert!(!ru_var.contains("```"), "Meta question 'что такое переменная?' must NOT contain code block");
+        assert!(!ru_var.contains("```"), "Meta question 'С‡С‚Рѕ С‚Р°РєРѕРµ РїРµСЂРµРјРµРЅРЅР°СЏ?' must NOT contain code block");
         assert!(chain_var.contains(&"phr_pred_sem_var".to_string()), "Meta question must activate phr_pred_sem_var, got: {:?}", chain_var);
 
-        // Test explicit atomic code request "напиши функцию с циклом for на Python"
-        let q_comp = "напиши функцию с циклом for на Python";
+        // Test explicit atomic code request "РЅР°РїРёС€Рё С„СѓРЅРєС†РёСЋ СЃ С†РёРєР»РѕРј for РЅР° Python"
+        let q_comp = "РЅР°РїРёС€Рё С„СѓРЅРєС†РёСЋ СЃ С†РёРєР»РѕРј for РЅР° Python";
         let (ru_comp, chain_comp, _, _) = brain.generate_concept_dialogue_viz(q_comp, &mut codec, 12, 0.45, None);
         println!("\n>>> Q_COMP: {}", q_comp);
         println!(">>> CHAIN COMP: {}", chain_comp.join(" -> "));
@@ -3427,3 +3083,4 @@ mod tests {
         assert!(!ctx.is_empty(), "Hippocampus context must contain dialogue history");
     }
 }
+
