@@ -186,6 +186,25 @@ impl BrainSystem {
                     .map(|l| l.trim().to_string())
                     .filter(|l| !l.is_empty())
                     .collect();
+
+                let existing: std::collections::HashSet<String> = self
+                    .graph
+                    .nodes
+                    .iter()
+                    .filter_map(|n| n.label.clone())
+                    .collect();
+                for word in &self.dynamic_vocab {
+                    let label = format!("sensory:{}", word);
+                    if !existing.contains(&label) {
+                        self.graph.add_node(
+                            crate::core::graph::RegionType::Sensory,
+                            1.0,
+                            1,
+                            0.8,
+                            Some(label),
+                        );
+                    }
+                }
             }
         }
     }
