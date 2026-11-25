@@ -238,6 +238,7 @@ mod tests {
             csr,
             virtual_slots: vec![None; crate::cortex::VIRTUAL_POOL_SIZE],
             kb: crate::kb::KnowledgeBase::load_or_starter("data/knowledge.ebk"),
+            dynamic_vocab: Vec::new(),
             event_bus: EventBus::new(),
             modules: snapshot.modules,
             awake_engine: AwakePlasticityEngine::new(Default::default()),

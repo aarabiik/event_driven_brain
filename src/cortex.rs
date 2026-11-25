@@ -17,6 +17,7 @@ pub struct BrainSystem {
     pub csr: CsrGraph,
     pub virtual_slots: Vec<Option<(String, f32)>>,
     pub kb: KnowledgeBase,
+    pub dynamic_vocab: Vec<String>,
     pub event_bus: EventBus,
     pub modules: BrainModules,
     pub awake_engine: AwakePlasticityEngine,
@@ -48,6 +49,7 @@ impl BrainSystem {
             csr,
             virtual_slots: vec![None; VIRTUAL_POOL_SIZE],
             kb: KnowledgeBase::load_or_starter("data/knowledge.ebk"),
+            dynamic_vocab: Vec::new(),
             event_bus,
             modules,
             awake_engine,
@@ -94,6 +96,7 @@ impl BrainSystem {
             csr,
             virtual_slots: vec![None; VIRTUAL_POOL_SIZE],
             kb: KnowledgeBase::load_or_starter("data/knowledge.ebk"),
+            dynamic_vocab: Vec::new(),
             event_bus,
             modules,
             awake_engine,
@@ -150,6 +153,7 @@ impl BrainSystem {
             csr,
             virtual_slots: vec![None; VIRTUAL_POOL_SIZE],
             kb: KnowledgeBase::load_or_starter("data/knowledge.ebk"),
+            dynamic_vocab: Vec::new(),
             event_bus,
             modules,
             awake_engine,
@@ -164,6 +168,25 @@ impl BrainSystem {
     pub fn clear_virtual_slots(&mut self) {
         for slot in &mut self.virtual_slots {
             *slot = None;
+        }
+    }
+
+    /// Загружает расширенный словарь (до 32 768+ слов), CSR-ядро core.ebg и базу знаний knowledge.ebk.
+    pub fn load_v2_runtime(&mut self, core_path: &str, kb_path: &str, vocab_path: &str) {
+        if std::path::Path::new(core_path).exists() {
+            if let Ok(csr) = CsrGraph::load_ebg(core_path) {
+                self.csr = csr;
+            }
+        }
+        self.kb = KnowledgeBase::load_or_starter(kb_path);
+        if std::path::Path::new(vocab_path).exists() {
+            if let Ok(text) = std::fs::read_to_string(vocab_path) {
+                self.dynamic_vocab = text
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+            }
         }
     }
 
