@@ -210,9 +210,16 @@ impl KnowledgeBase {
 
         if text.chars().count() >= 85 {
             let clean_head_str: String = text.chars().filter(|&c| c != '\u{0301}').take(80).collect();
+            let mut seen_t = HashSet::new();
             if let Some(pos) = clean_head_str.find(" — ").or_else(|| clean_head_str.find(" - ")) {
-                let mut seen_t = HashSet::new();
                 for t in Self::tokenize(&clean_head_str[..pos]) {
+                    if seen_t.insert(t.clone()) {
+                        self.title_index.entry(t).or_default().push(id);
+                    }
+                }
+            }
+            if text.chars().count() >= 100 {
+                for t in Self::tokenize(&clean_head_str).into_iter().take(2) {
                     if seen_t.insert(t.clone()) {
                         self.title_index.entry(t).or_default().push(id);
                     }
@@ -328,31 +335,30 @@ impl KnowledgeBase {
         let rarest_tok = tok_idfs.first().map(|x| x.0.as_str()).unwrap_or("");
         let rarest_stem = tok_idfs.first().map(|x| x.1.as_str()).unwrap_or("");
 
-        // Заголовочный/определенческий буст (BM25F): учитываем и точное совпадение, и основу (>=5 симв.) + мультисловные заголовки
+        // Заголовочный/определенческий буст (BM25F): точный + корневой поиск по всему title_index + мультисловные заголовки
         let mut title_hits: HashMap<u32, usize> = HashMap::new();
-        for (tok, stem, idf) in &tok_idfs {
+        for (tok, _, idf) in &tok_idfs {
             let mut seen_for_tok: HashSet<u32> = HashSet::new();
             if let Some(title_ids) = self.title_index.get(tok) {
                 for &doc_id in title_ids.iter().take(64) {
                     if seen_for_tok.insert(doc_id) {
-                        *scores.entry(doc_id).or_insert(0.0) += idf * 8.5;
+                        *scores.entry(doc_id).or_insert(0.0) += idf * 9.0;
                         *title_hits.entry(doc_id).or_insert(0) += 1;
                     }
                 }
             }
-            if stem.chars().count() >= 5 {
-                let mut cnt = 0usize;
+            let tlen = tok.chars().count();
+            if tlen >= 4 {
+                let trim_n = if tlen >= 7 { tlen - 2 } else { tlen - 1 };
+                let root: String = tok.chars().take(trim_n.max(3)).collect();
                 for (k, title_ids) in &self.title_index {
-                    if k.starts_with(stem.as_str()) {
+                    let klen = k.chars().count();
+                    if klen >= 3 && klen <= tlen + 2 && k.starts_with(root.as_str()) {
                         for &doc_id in title_ids.iter().take(24) {
                             if seen_for_tok.insert(doc_id) {
-                                *scores.entry(doc_id).or_insert(0.0) += idf * 5.0;
+                                *scores.entry(doc_id).or_insert(0.0) += idf * 5.5;
                                 *title_hits.entry(doc_id).or_insert(0) += 1;
                             }
-                        }
-                        cnt += 1;
-                        if cnt >= 16 {
-                            break;
                         }
                     }
                 }
@@ -360,7 +366,7 @@ impl KnowledgeBase {
         }
         for (doc_id, count) in title_hits {
             if count >= 2 {
-                *scores.entry(doc_id).or_insert(0.0) += 18.0 * (count as f32);
+                *scores.entry(doc_id).or_insert(0.0) += 22.0 * (count as f32);
             }
         }
 
@@ -430,9 +436,12 @@ impl KnowledgeBase {
                     || p_low.contains("малой советской энциклопедии")
                     || p_low.contains("значения)")
                     || (p_low.contains("футболист") && !q_lower.contains("футбол"))
-                    || (p_low.contains("фильм") && !q_lower.contains("фильм") && !q_lower.contains("кино"))
+                    || (p_low.contains("актер") && !q_lower.contains("актер") && !q_lower.contains("кино"))
+                    || (p_low.contains("режиссер") && !q_lower.contains("кино"))
+                    || ((p_low.contains("фильм") || p_low.contains("сериал")) && !q_lower.contains("фильм") && !q_lower.contains("кино"))
+                    || ((p_low.contains("роман") || p_low.contains("повесть")) && !q_lower.contains("литератур") && !q_lower.contains("книг"))
                 {
-                    -1.20
+                    -4.50
                 } else {
                     0.0
                 };

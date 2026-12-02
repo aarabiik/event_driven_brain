@@ -69,7 +69,7 @@ fn is_incomplete_verb_end(low: &str) -> bool {
             | "образует" | "называет" | "называют" | "связан" | "связана" | "связано" | "связаны"
             | "следует" | "возникает" | "делает" | "означает" | "состоит" | "приводит" | "начинает"
             | "продолжает" | "помогает" | "изучает" | "описывает" | "требует" | "использует"
-            | "отличается" | "считается" | "остаётся"
+            | "отличается" | "отличаются" | "различаются" | "считается" | "остаётся"
     )
 }
 
@@ -80,7 +80,7 @@ fn is_weak_start(low: &str) -> bool {
             | "которым" | "его" | "её" | "ее" | "их" | "них" | "том" | "этом" | "того" | "этого"
             | "тому" | "также" | "однако" | "поэтому" | "потому" | "хотя" | "если" | "чем"
             | "что" | "чтобы" | "где" | "куда" | "откуда" | "когда" | "поскольку" | "зачастую"
-            | "всего" | "тыс" | "млн" | "др" | "см"
+            | "всего" | "тыс" | "млн" | "др" | "см" | "можно" | "нужно" | "числе"
     )
 }
 
@@ -91,6 +91,17 @@ pub fn beam_search_morph_decode_with_ngram(
     ngram_weight: f32,
     max_len: usize,
     temperature: f32,
+) -> (Vec<String>, String) {
+    beam_search_morph_decode_with_ngram_ctx(candidates, ngram, ngram_weight, max_len, temperature, None)
+}
+
+pub fn beam_search_morph_decode_with_ngram_ctx(
+    candidates: &[(String, f32, f32, f32)],
+    ngram: Option<&NgramModel>,
+    ngram_weight: f32,
+    max_len: usize,
+    temperature: f32,
+    local_bigrams: Option<&HashSet<(String, String)>>,
 ) -> (Vec<String>, String) {
     if candidates.is_empty() {
         return (vec!["pona".to_string()], "Я готов помочь.".to_string());
@@ -220,11 +231,33 @@ pub fn beam_search_morph_decode_with_ngram(
                     .filter(|c| matches!(MorphEngine::analyze(c).0, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Pronoun))
                     .count();
                 let func_chain_penalty = if is_func && tail_func_cnt >= 2 { -12.0 } else { 0.0 };
+                let local_seq_bonus = if let (Some(lb), Some(p1)) = (local_bigrams, prev1) {
+                    if lb.contains(&(p1.to_lowercase(), low.clone())) {
+                        2.6
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+                let start_pos_bonus = if beam.concepts.is_empty() {
+                    if matches!(pos, Pos::Noun | Pos::Adj) {
+                        1.5
+                    } else if pos == Pos::Verb {
+                        -3.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
 
                 let step_score = alpha * activation + beta * w_eff + gamma * slot_fit
                     + agree_bonus
                     + verb_bonus
                     + func_chain_penalty
+                    + local_seq_bonus
+                    + start_pos_bonus
                     + lm_score
                     - delta * (fatigue + beam.fatigue_acc * 0.1)
                     - rep_penalty;
@@ -587,20 +620,25 @@ impl BrainSystem {
             }
         }
 
-        // Изолируем пулы кандидатов: 1-е предложение держится строго на топ-пассаже KB с позиционным приоритетом начала
-        let build_pool = |hit_range: std::ops::Range<usize>, csr_offset: usize, csr_cap: usize, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
+        // Изолируем пулы кандидатов: 1-е предложение держится строго на топ-пассаже KB с позиционным приоритетом начала и STDP-связями
+        let build_pool = |hit_range: std::ops::Range<usize>, csr_offset: usize, csr_cap: usize, used: &HashSet<String>| -> (Vec<(String, f32, f32, f32)>, HashSet<(String, String)>) {
             let mut pool = Vec::new();
             let mut local_seen = HashSet::new();
+            let mut local_bigrams: HashSet<(String, String)> = HashSet::new();
             let mut verb_count = 0usize;
             for hit in clean_hits.iter().skip(hit_range.start).take(hit_range.len()) {
                 let base_act = (hit.kb_support * 0.35).clamp(1.15, 1.55);
-                for (tidx, tok) in extract_tokens(&hit.text).into_iter().enumerate() {
+                let toks = extract_tokens(&hit.text);
+                for win in toks.windows(2) {
+                    local_bigrams.insert((win[0].to_lowercase(), win[1].to_lowercase()));
+                }
+                for (tidx, tok) in toks.into_iter().enumerate() {
                     let low = tok.to_lowercase();
                     if MorphEngine::analyze(&low).0 == Pos::Verb {
                         verb_count += 1;
                     }
                     if (!used.contains(&low) || tok.chars().count() <= 3) && local_seen.insert(low) {
-                        let front_bias = if csr_cap == 0 && tidx < 5 { (5 - tidx) as f32 * 0.08 } else { 0.0 };
+                        let front_bias = if csr_cap == 0 && tidx < 6 { (6 - tidx) as f32 * 0.10 } else { 0.0 };
                         pool.push((tok, base_act + front_bias, 1.0, 0.05));
                     }
                 }
@@ -634,14 +672,14 @@ impl BrainSystem {
                     }
                 }
             }
-            pool
+            (pool, local_bigrams)
         };
 
         let mut used: HashSet<String> = HashSet::new();
         let first_toks = clean_hits.first().map(|h| extract_tokens(&h.text).len()).unwrap_or(0);
         let first_end = if first_toks < 10 && clean_hits.len() >= 2 { 2 } else { 1 };
-        let pool1 = build_pool(0..first_end, 0, 0, &used);
-        let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
+        let (pool1, lb1) = build_pool(0..first_end, 0, 0, &used);
+        let (chain1, sent1) = beam_search_morph_decode_with_ngram_ctx(&pool1, Some(ngram), ngram_weight, max_len, temperature, Some(&lb1));
         let mut sentences: Vec<String> = Vec::new();
         let mut full_chain: Vec<String> = Vec::new();
         if chain1.len() >= 4 {
@@ -653,9 +691,9 @@ impl BrainSystem {
         }
 
         let r2 = if first_end < clean_hits.len() { first_end..(first_end + 1) } else { 0..clean_hits.len().min(1) };
-        let pool2 = build_pool(r2, 30, 16, &used);
+        let (pool2, lb2) = build_pool(r2, 30, 16, &used);
         if pool2.len() >= 12 {
-            let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
+            let (chain2, sent2) = beam_search_morph_decode_with_ngram_ctx(&pool2, Some(ngram), ngram_weight, max_len, temperature, Some(&lb2));
             if chain2.len() >= 4 {
                 for w in &chain2 {
                     used.insert(w.to_lowercase());
@@ -666,9 +704,9 @@ impl BrainSystem {
         }
 
         let r3 = if first_end + 1 < clean_hits.len() { (first_end + 1)..(first_end + 2) } else { 0..clean_hits.len().min(2) };
-        let pool3 = build_pool(r3, 70, 26, &used);
+        let (pool3, lb3) = build_pool(r3, 70, 26, &used);
         if pool3.len() >= 12 {
-            let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
+            let (chain3, sent3) = beam_search_morph_decode_with_ngram_ctx(&pool3, Some(ngram), ngram_weight, max_len, temperature, Some(&lb3));
             if chain3.len() >= 4 {
                 full_chain.extend(chain3);
                 sentences.push(sent3);
