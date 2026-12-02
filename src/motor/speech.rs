@@ -74,11 +74,16 @@ pub fn beam_search_morph_decode_with_ngram(
             } else {
                 None
             };
+            let prev3 = if beam.concepts.len() >= 3 {
+                Some(beam.concepts[beam.concepts.len() - 3].as_str())
+            } else {
+                None
+            };
 
             for (lemma, activation, w_eff, fatigue) in candidates {
                 let low = lemma.to_lowercase();
-                // Запрет на повтор любой биграммы и любых чисел-артефактов
-                if beam.used_lemmas.contains(&low) {
+                // Разрешаем повтор однобуквенных предлогов/союзов, но запрещаем дубль знаменательных слов и подряд идущие слова
+                if low.chars().count() > 2 && beam.used_lemmas.contains(&low) {
                     continue;
                 }
                 if let Some(p1) = prev1 {
@@ -132,7 +137,7 @@ pub fn beam_search_morph_decode_with_ngram(
 
                 let lm_score = ngram
                     .map(|m| {
-                        let s = m.score_next(prev2, prev1, lemma) * ngram_weight;
+                        let s = m.score_next_with_prev3(prev3, prev2, prev1, lemma) * ngram_weight;
                         if prev1.is_some() && s <= 0.001 {
                             -15.0
                         } else {
@@ -355,7 +360,7 @@ impl BrainSystem {
         }
 
         // Изолируем пулы кандидатов по разным группам пассажей KB + CSR для каждого из 3 предложений
-        let mut build_pool = |hit_range: std::ops::Range<usize>, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
+        let build_pool = |hit_range: std::ops::Range<usize>, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
             let mut pool = Vec::new();
             let mut local_seen = HashSet::new();
             for hit in hits.iter().skip(hit_range.start).take(hit_range.len()) {
@@ -364,7 +369,8 @@ impl BrainSystem {
                     let low = clean.to_lowercase();
                     let has_cyr = clean.chars().any(|c| ('а'..='я').contains(&c) || ('А'..='Я').contains(&c) || c == 'ё' || c == 'Ё');
                     let is_noise = low == "isbn" || low == "ред" || low == "см" || low == "др" || low == "т.д" || low == "iii" || low == "vii";
-                    if has_cyr && !is_noise && clean.chars().count() >= 2 && (!used.contains(&low) || clean.chars().count() <= 3) && local_seen.insert(low) {
+                    let is_valid = NgramModel::is_valid_token(&low);
+                    if has_cyr && !is_noise && is_valid && (!used.contains(&low) || clean.chars().count() <= 3) && local_seen.insert(low) {
                         pool.push((clean.to_string(), hit.kb_support.max(0.55), 1.0, 0.05));
                     }
                 }
@@ -375,7 +381,7 @@ impl BrainSystem {
                 if (!used.contains(&low) || w.chars().count() <= 3) && local_seen.insert(low) {
                     pool.push((w.clone(), *act * 0.85, *w_eff, *fat));
                 }
-                if pool.len() >= 110 {
+                if pool.len() >= 120 {
                     break;
                 }
             }
@@ -395,18 +401,22 @@ impl BrainSystem {
         let pool2 = build_pool(3..8, &used);
         if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
-            for w in &chain2 {
-                used.insert(w.to_lowercase());
+            if chain2.len() >= 4 {
+                for w in &chain2 {
+                    used.insert(w.to_lowercase());
+                }
+                full_chain.extend(chain2);
+                sentences.push(sent2);
             }
-            full_chain.extend(chain2);
-            sentences.push(sent2);
         }
 
         let pool3 = build_pool(8..16, &used);
         if pool3.len() >= 12 {
             let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
-            full_chain.extend(chain3);
-            sentences.push(sent3);
+            if chain3.len() >= 4 {
+                full_chain.extend(chain3);
+                sentences.push(sent3);
+            }
         }
 
         self.clear_virtual_slots();

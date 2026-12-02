@@ -726,17 +726,24 @@ pub struct NgramModel {
     pub unigrams: std::collections::HashMap<String, u32>,
     pub bigrams: std::collections::HashMap<(String, String), u32>,
     pub trigrams: std::collections::HashMap<(String, String, String), u32>,
+    pub quadgrams: std::collections::HashMap<(String, String, String, String), u32>,
     pub total_tokens: u64,
 }
 
 impl NgramModel {
+    #[inline]
+    pub fn is_valid_token(s: &str) -> bool {
+        s.chars().count() >= 2
+            || matches!(s, "в" | "с" | "к" | "о" | "у" | "и" | "а" | "я")
+    }
+
     pub fn from_lines<'a, I: Iterator<Item = &'a str>>(lines: I) -> Self {
         let mut m = Self::default();
         for line in lines {
             let toks: Vec<String> = line
                 .to_lowercase()
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .filter(|s| s.chars().count() >= 2)
+                .filter(|s| Self::is_valid_token(s))
                 .map(|s| s.to_string())
                 .collect();
             for i in 0..toks.len() {
@@ -750,24 +757,50 @@ impl NgramModel {
                         .entry((toks[i].clone(), toks[i + 1].clone(), toks[i + 2].clone()))
                         .or_insert(0) += 1;
                 }
+                if i + 3 < toks.len() {
+                    *m.quadgrams
+                        .entry((
+                            toks[i].clone(),
+                            toks[i + 1].clone(),
+                            toks[i + 2].clone(),
+                            toks[i + 3].clone(),
+                        ))
+                        .or_insert(0) += 1;
+                }
             }
         }
         m
     }
 
     #[inline]
-    pub fn score_next(&self, prev2: Option<&str>, prev1: Option<&str>, next: &str) -> f32 {
+    pub fn score_next_with_prev3(
+        &self,
+        prev3: Option<&str>,
+        prev2: Option<&str>,
+        prev1: Option<&str>,
+        next: &str,
+    ) -> f32 {
         let n_low = next.to_lowercase();
         let c_next = *self.unigrams.get(&n_low).unwrap_or(&0) as f32;
         let total = (self.total_tokens as f32).max(1.0);
         let p_next = (c_next + 1.0) / (total + 1000.0);
 
         let mut score = 0.0f32;
+        if let (Some(p3), Some(p2), Some(p1)) = (prev3, prev2, prev1) {
+            if let Some(&c4) = self.quadgrams.get(&(
+                p3.to_lowercase(),
+                p2.to_lowercase(),
+                p1.to_lowercase(),
+                n_low.clone(),
+            )) {
+                score += (c4 as f32 + 1.0).ln() * 3.2 + 4.5;
+            }
+        }
         if let (Some(p2), Some(p1)) = (prev2, prev1) {
             if let Some(&c3) = self.trigrams.get(&(p2.to_lowercase(), p1.to_lowercase(), n_low.clone())) {
                 let c2_ctx = *self.bigrams.get(&(p2.to_lowercase(), p1.to_lowercase())).unwrap_or(&1) as f32;
                 let p_cond = (c3 as f32 + 0.1) / (c2_ctx + 1.0);
-                score += (p_cond.ln() + 8.0).max(0.5) * 2.0 - p_next.ln().abs() * 0.05;
+                score += (p_cond.ln() + 8.0).max(0.5) * 2.4 - p_next.ln().abs() * 0.04;
             }
         }
         if let Some(p1) = prev1 {
@@ -775,10 +808,15 @@ impl NgramModel {
             if let Some(&c2) = self.bigrams.get(&(p1_low.clone(), n_low)) {
                 let c1_ctx = *self.unigrams.get(&p1_low).unwrap_or(&1) as f32;
                 let p_cond = (c2 as f32 + 0.1) / (c1_ctx + 1.0);
-                score += (p_cond.ln() + 8.0).max(0.2) * 1.3 - p_next.ln().abs() * 0.05;
+                score += (p_cond.ln() + 8.0).max(0.2) * 1.2 - p_next.ln().abs() * 0.05;
             }
         }
         score
+    }
+
+    #[inline]
+    pub fn score_next(&self, prev2: Option<&str>, prev1: Option<&str>, next: &str) -> f32 {
+        self.score_next_with_prev3(None, prev2, prev1, next)
     }
 }
 

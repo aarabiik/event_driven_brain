@@ -77,7 +77,12 @@ fn load_split_ngrams(
             if idx < TRAIN_SPLIT_LINES {
                 train_lines.push(line);
             } else {
-                let toks = KnowledgeBase::tokenize(&line);
+                let toks: Vec<String> = line
+                    .to_lowercase()
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .filter(|s| NgramModel::is_valid_token(s))
+                    .map(|s| s.to_string())
+                    .collect();
                 for i in 0..toks.len() {
                     *heldout_unigrams.entry(toks[i].clone()).or_insert(0) += 1;
                     heldout_total += 1;
@@ -98,7 +103,7 @@ fn check_agreement(tokens: &[String]) -> bool {
         return false;
     }
     for w in tokens.windows(2) {
-        let (p1, _, n1) = MorphEngine::analyze(&w[0]);
+        let (p1, g1, n1) = MorphEngine::analyze(&w[0]);
         let (p2, _, _) = MorphEngine::analyze(&w[1]);
         if p1 == Pos::Adj && p2 == Pos::Noun && !MorphEngine::adj_noun_agree(&w[0], &w[1]) {
             return false;
@@ -115,9 +120,17 @@ fn check_agreement(tokens: &[String]) -> bool {
             let v_sing = low.ends_with("ет")
                 || low.ends_with("ит")
                 || low.ends_with("ется")
-                || low.ends_with("ится");
+                || low.ends_with("ится")
+                || low.ends_with("лся")
+                || low.ends_with("лась");
+            let v_fem_past = low.ends_with("ла") || low.ends_with("лась");
+            let v_masc_past = low.ends_with("лся") || low == "был" || low == "стал";
+            let v_neut_past = low.ends_with("ло") || low.ends_with("лось") || low == "было" || low == "стало";
             if (n1 == event_driven_brain::lang::Number::Sing && v_plur)
                 || (n1 == event_driven_brain::lang::Number::Plur && v_sing)
+                || (g1 == event_driven_brain::lang::Gender::Fem && (v_masc_past || v_neut_past))
+                || (g1 == event_driven_brain::lang::Gender::Masc && (v_fem_past || v_neut_past))
+                || (g1 == event_driven_brain::lang::Gender::Neut && (v_fem_past || v_masc_past))
             {
                 return false;
             }
@@ -221,7 +234,12 @@ fn main() {
         if idx < 30 {
             samples.push(format!("[{}] Q: {}\nA: {}\n", idx + 1, prompt, ru));
         }
-        let toks = KnowledgeBase::tokenize(&ru);
+        let toks: Vec<String> = ru
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|s| NgramModel::is_valid_token(s))
+            .map(|s| s.to_string())
+            .collect();
         if check_agreement(&toks) {
             agreed_sentences += 1;
         }
