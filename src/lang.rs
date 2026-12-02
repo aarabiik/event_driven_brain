@@ -317,6 +317,7 @@ impl MorphEngine {
         if lower.ends_with("ый")
             || lower.ends_with("ий")
             || lower.ends_with("ой")
+            || lower.ends_with("ей")
             || lower.ends_with("ая")
             || lower.ends_with("яя")
             || lower.ends_with("ое")
@@ -333,7 +334,22 @@ impl MorphEngine {
             || lower.ends_with("ему")
             || lower.ends_with("ую")
             || lower.ends_with("юю")
+            || lower.ends_with("ыми")
+            || lower.ends_with("ими")
         {
+            // Отсекаем частые существительные на -ой/-ей/-ие/-ье/-ая (земной -> adj, а "жизнью"/"водой"/"стороной" -> noun)
+            let is_noun_inst = lower.ends_with("омой")
+                || lower.ends_with("амой")
+                || lower.ends_with("икой")
+                || lower.ends_with("ией")
+                || lower.ends_with("цией")
+                || lower.ends_with("зией")
+                || lower.ends_with("нией")
+                || lower.ends_with("роной")
+                || lower.ends_with("водой");
+            if is_noun_inst {
+                return (Pos::Noun, Gender::Fem, Number::Sing);
+            }
             let g = if lower.ends_with("ая") || lower.ends_with("яя") || lower.ends_with("ую") || lower.ends_with("юю") {
                 Gender::Fem
             } else if lower.ends_with("ое") || lower.ends_with("ее") {
@@ -359,6 +375,9 @@ impl MorphEngine {
             return (Pos::Adv, Gender::Neut, Number::Sing);
         }
 
+        if lower.ends_with("ов") || lower.ends_with("ев") || lower.ends_with("ах") || lower.ends_with("ях") || lower.ends_with("ами") || lower.ends_with("ями") {
+            return (Pos::Noun, Gender::Masc, Number::Plur);
+        }
         if lower.ends_with('а') || lower.ends_with('я') {
             return (Pos::Noun, Gender::Fem, Number::Sing);
         }

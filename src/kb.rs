@@ -200,10 +200,26 @@ impl KnowledgeBase {
         let k1 = 1.5f32;
         let b = 0.75f32;
 
-        // Стадия 1: BM25 по инвертированному индексу
+        // Стадия 1: BM25 по инвертированному индексу (игнорируем частые стоп-слова в запросе)
+        let stop_words: HashSet<&str> = [
+            "что", "как", "это", "такое", "почему", "зачем", "где", "когда", "кто",
+            "про", "для", "или", "при", "под", "над", "без", "между", "через",
+            "расскажи", "объясни", "покажи", "привет", "дела", "быть", "может",
+        ]
+        .into_iter()
+        .collect();
+        let mut filtered_q: Vec<&str> = q_tokens
+            .iter()
+            .map(|s| s.as_str())
+            .filter(|t| !stop_words.contains(*t))
+            .collect();
+        if filtered_q.is_empty() {
+            filtered_q = q_tokens.iter().map(|s| s.as_str()).collect();
+        }
+
         let mut scores: HashMap<u32, f32> = HashMap::new();
-        for tok in &q_tokens {
-            if let Some(doc_ids) = self.inverted_index.get(tok) {
+        for tok in &filtered_q {
+            if let Some(doc_ids) = self.inverted_index.get(*tok) {
                 let df = doc_ids.len() as f32;
                 let idf = ((n_docs - df + 0.5) / (df + 0.5) + 1.0).ln().max(0.1);
                 for &doc_id in doc_ids {

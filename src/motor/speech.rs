@@ -167,8 +167,18 @@ pub fn beam_search_morph_decode_with_ngram(
     if best.concepts.is_empty() {
         return (vec!["pona".to_string()], "Я готов помочь.".to_string());
     }
+    // Обрезаем висячий хвост (предлоги, союзы, частицы, прилагательные на конце предложения)
+    let mut trimmed = best.concepts.clone();
+    while trimmed.len() > 4 {
+        let last_pos = MorphEngine::analyze(trimmed.last().unwrap()).0;
+        if matches!(last_pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adj) {
+            trimmed.pop();
+        } else {
+            break;
+        }
+    }
     // Собираем фразу без искажения готовых словоформ корпуса
-    let mut realized = best.concepts.join(" ");
+    let mut realized = trimmed.join(" ");
     let mut chars = realized.chars();
     if let Some(fc) = chars.next() {
         let rest: String = chars.collect();
@@ -177,7 +187,7 @@ pub fn beam_search_morph_decode_with_ngram(
     if !realized.ends_with('.') && !realized.ends_with('!') && !realized.ends_with('?') {
         realized.push('.');
     }
-    (best.concepts, realized)
+    (trimmed, realized)
 }
 
 pub fn beam_search_morph_decode(
