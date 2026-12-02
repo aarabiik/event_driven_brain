@@ -193,25 +193,65 @@ impl BrainSystem {
         let mut candidates: Vec<(String, f32, f32, f32)> = Vec::new();
         let mut seen = HashSet::new();
 
+        // 1. Все релевантные слова из KB (без искусственного .take(12))
         for hit in &hits {
-            for w in hit.text.split_whitespace().take(12) {
+            for w in hit.text.split_whitespace() {
                 let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
-                if clean.chars().count() >= 3 && seen.insert(clean.to_lowercase()) {
-                    candidates.push((clean.to_string(), hit.kb_support.max(0.4), 1.0, 0.05));
+                if clean.chars().count() >= 2 && seen.insert(clean.to_lowercase()) {
+                    candidates.push((clean.to_string(), hit.kb_support.max(0.45), 1.0, 0.05));
                 }
             }
         }
 
-        if candidates.len() < 12 && !self.dynamic_vocab.is_empty() {
+        // 2. Активация CSR-графа (1.15M PMI-связей по 32k словарю)
+        if !self.dynamic_vocab.is_empty() && self.csr.num_neurons > 0 {
+            let mut active_ids: Vec<u32> = Vec::new();
+            let prompt_tokens = crate::kb::KnowledgeBase::tokenize(prompt);
+            for (idx, word) in self.dynamic_vocab.iter().enumerate() {
+                if idx >= self.csr.num_neurons {
+                    break;
+                }
+                if prompt_tokens.iter().any(|pt| pt == word) || seen.contains(word) {
+                    active_ids.push(idx as u32);
+                    if active_ids.len() >= 32 {
+                        break;
+                    }
+                }
+            }
+            if !active_ids.is_empty() {
+                let mut potentials = vec![0.0f32; self.csr.num_neurons];
+                self.csr.propagate_active(&active_ids, &mut potentials);
+                let mut scored_csr: Vec<(usize, f32)> = potentials
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &p)| p > 0.05)
+                    .map(|(i, &p)| (i, p))
+                    .collect();
+                scored_csr.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                for (idx, pot) in scored_csr.into_iter().take(64) {
+                    if let Some(w) = self.dynamic_vocab.get(idx) {
+                        if seen.insert(w.to_lowercase()) {
+                            candidates.push((w.clone(), (pot * 0.15).min(0.9), 0.95, 0.05));
+                        }
+                    }
+                }
+            }
+        }
+
+        if candidates.len() < 32 && !self.dynamic_vocab.is_empty() {
             let hash_seed: usize = prompt.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
             let n = self.dynamic_vocab.len();
-            for i in 0..16 {
+            for i in 0..32 {
                 let w = &self.dynamic_vocab[(hash_seed + i * 17) % n];
                 if seen.insert(w.to_lowercase()) {
                     candidates.push((w.clone(), 0.35, 0.8, 0.05));
                 }
             }
         }
+
+        // Ограничиваем пул до топ-90 для скорости Beam Search
+        candidates.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        candidates.truncate(90);
 
         let (chain, text) = beam_search_morph_decode_with_ngram(&candidates, Some(ngram), ngram_weight, max_len, temperature);
         self.clear_virtual_slots();
