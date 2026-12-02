@@ -39,6 +39,7 @@ pub fn clean_markup(line: &str) -> String {
     let mut in_tag = false;
     for ch in line.chars() {
         match ch {
+            '\u{0301}' => {}
             '<' => in_tag = true,
             '>' => in_tag = false,
             '[' | ']' | '{' | '}' if !in_tag => {}

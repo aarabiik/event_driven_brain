@@ -438,15 +438,33 @@ impl BrainSystem {
             initials >= 2 || (initials >= 1 && text.len() < 150)
         };
 
-        let mut clean_hits: Vec<_> = raw_hits.iter().filter(|h| !is_biblio_hit(&h.text)).cloned().collect();
-        if clean_hits.is_empty() {
-            clean_hits = raw_hits.clone();
+        let raw_hits_clean: Vec<_> = raw_hits
+            .iter()
+            .filter(|h| !is_biblio_hit(&h.text))
+            .cloned()
+            .collect();
+        let clean_pool_hits = if raw_hits_clean.is_empty() { raw_hits } else { raw_hits_clean };
+        let best_sup = clean_pool_hits.first().map(|h| h.kb_support).unwrap_or(0.0);
+        let mut clean_hits: Vec<_> = clean_pool_hits
+            .iter()
+            .filter(|h| h.kb_support >= (best_sup * 0.45).max(0.35))
+            .cloned()
+            .collect();
+        if clean_hits.len() < 2 {
+            clean_hits = clean_pool_hits.into_iter().take(2).collect();
         }
 
         let extract_tokens = |text: &str| -> Vec<String> {
+            let stripped;
+            let src = if text.contains('\u{0301}') {
+                stripped = text.replace('\u{0301}', "");
+                stripped.as_str()
+            } else {
+                text
+            };
             let mut out = Vec::new();
             let mut prev_ended = true;
-            for raw in text.split_whitespace() {
+            for raw in src.split_whitespace() {
                 let ends_sent = raw.ends_with('.') || raw.ends_with('!') || raw.ends_with('?');
                 let clean = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
                 let clen = clean.chars().count();
@@ -608,7 +626,7 @@ impl BrainSystem {
         let mut used: HashSet<String> = HashSet::new();
         let first_toks = clean_hits.first().map(|h| extract_tokens(&h.text).len()).unwrap_or(0);
         let first_end = if first_toks < 22 { 2 } else { 1 };
-        let pool1 = build_pool(0..first_end, 0, 14, &used);
+        let pool1 = build_pool(0..first_end, 0, 12, &used);
         let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
         let mut sentences: Vec<String> = Vec::new();
         let mut full_chain: Vec<String> = Vec::new();
@@ -621,7 +639,7 @@ impl BrainSystem {
         }
 
         let r2 = if first_end < clean_hits.len() { first_end..(first_end + 2) } else { 0..clean_hits.len() };
-        let pool2 = build_pool(r2, 40, 55, &used);
+        let pool2 = build_pool(r2, 35, 28, &used);
         if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
             if chain2.len() >= 4 {
@@ -633,8 +651,8 @@ impl BrainSystem {
             }
         }
 
-        let r3 = if first_end + 2 < clean_hits.len() { (first_end + 2)..(first_end + 6) } else { 0..clean_hits.len() };
-        let pool3 = build_pool(r3, 95, 75, &used);
+        let r3 = if first_end + 2 < clean_hits.len() { (first_end + 2)..(first_end + 5) } else { 0..clean_hits.len() };
+        let pool3 = build_pool(r3, 85, 38, &used);
         if pool3.len() >= 12 {
             let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
             if chain3.len() >= 4 {

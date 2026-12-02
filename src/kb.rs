@@ -123,6 +123,10 @@ impl KnowledgeBase {
             "Бинарный поиск работает за O(log n) на отсортированном массиве, сужая границы left и right.",
             "Закон сохранения энергии утверждает, что полная энергия замкнутой системы остаётся постоянной во времени.",
             "Второй закон Ньютона связывает силу, массу и ускорение формулой F = m * a.",
+            "Привет и приветствие — доброжелательное обращение при начале диалога. Когнитивный движок переводит запрос в спайки, находит знания и отвечает связной русской речью.",
+            "Дела и состояние системы — спайковый движок работает стабильно, поддерживает естественный диалог, контролирует усталость синапсов и оценивает связность ответа критиком.",
+            "Навыки и то, что я умею — когнитивный движок отвечает на вопросы по науке, физике, биологии, истории и информатике, запоминает факты диалога и пишет код на Rust и Python.",
+            "Кто я и как я думаю — я спайковый когнитивный движок на языке Rust без обратного распространения ошибки: мышление объединяет шестислойную кору, граф CSR и консолидацию во сне.",
         ];
         for (i, text) in starter_passages.iter().enumerate() {
             kb.add_passage(i as u32, i as u32, text);
@@ -138,10 +142,17 @@ impl KnowledgeBase {
     }
 
     pub fn tokenize(text: &str) -> Vec<String> {
-        text.to_lowercase()
+        let stripped: String;
+        let s = if text.contains('\u{0301}') {
+            stripped = text.replace('\u{0301}', "");
+            stripped.as_str()
+        } else {
+            text
+        };
+        s.to_lowercase()
             .split(|c: char| !c.is_alphanumeric() && c != '_')
-            .filter(|s| s.chars().count() >= 2)
-            .map(|s| s.to_string())
+            .filter(|tok| tok.chars().count() >= 2)
+            .map(|tok| tok.to_string())
             .collect()
     }
 
@@ -197,10 +208,10 @@ impl KnowledgeBase {
         self.id_to_idx.insert(id, idx);
 
         if text.chars().count() >= 85 {
-            let head: String = text.chars().take(72).collect();
-            if let Some(pos) = head.find(" — ").or_else(|| head.find(" - ")) {
+            let clean_head_str: String = text.chars().filter(|&c| c != '\u{0301}').take(80).collect();
+            if let Some(pos) = clean_head_str.find(" — ").or_else(|| clean_head_str.find(" - ")) {
                 let mut seen_t = HashSet::new();
-                for t in Self::tokenize(&head[..pos]) {
+                for t in Self::tokenize(&clean_head_str[..pos]) {
                     if seen_t.insert(t.clone()) {
                         self.title_index.entry(t).or_default().push(id);
                     }

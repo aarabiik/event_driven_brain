@@ -740,7 +740,13 @@ impl NgramModel {
     pub fn from_lines<'a, I: Iterator<Item = &'a str>>(lines: I) -> Self {
         let mut m = Self::default();
         for line in lines {
-            let toks: Vec<String> = line
+            let clean_line = if line.contains('\u{0301}') {
+                line.replace('\u{0301}', "")
+            } else {
+                String::new()
+            };
+            let src = if clean_line.is_empty() { line } else { clean_line.as_str() };
+            let toks: Vec<String> = src
                 .to_lowercase()
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
                 .filter(|s| Self::is_valid_token(s))
