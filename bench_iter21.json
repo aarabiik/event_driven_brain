@@ -1,0 +1,12 @@
+{
+  "unique_words": 3362,
+  "total_tokens": 7493,
+  "repeat_rate": 0.0000,
+  "distinct_1": 0.4487,
+  "distinct_2": 0.8285,
+  "agreement_rate": 1.0000,
+  "complete_structure_rate": 0.9350,
+  "nonsense_bigram_rate": 0.0542,
+  "heldout_perplexity": 13402.50,
+  "top_50": [{"word": "и", "count": 404}, {"word": "в", "count": 375}, {"word": "на", "count": 138}, {"word": "с", "count": 82}, {"word": "является", "count": 70}, {"word": "из", "count": 58}, {"word": "не", "count": 45}, {"word": "по", "count": 43}, {"word": "для", "count": 41}, {"word": "других", "count": 41}, {"word": "а", "count": 38}, {"word": "к", "count": 37}, {"word": "работает", "count": 36}, {"word": "от", "count": 34}, {"word": "как", "count": 32}, {"word": "это", "count": 32}, {"word": "после", "count": 31}, {"word": "что", "count": 30}, {"word": "есть", "count": 29}, {"word": "имеет", "count": 29}, {"word": "населения", "count": 26}, {"word": "позволяет", "count": 25}, {"word": "или", "count": 24}, {"word": "представляет", "count": 24}, {"word": "всех", "count": 22}, {"word": "несколько", "count": 21}, {"word": "стран", "count": 21}, {"word": "этом", "count": 21}, {"word": "за", "count": 20}, {"word": "составляет", "count": 20}, {"word": "человека", "count": 20}, {"word": "этого", "count": 20}, {"word": "года", "count": 19}, {"word": "время", "count": 18}, {"word": "о", "count": 18}, {"word": "его", "count": 17}, {"word": "культуры", "count": 17}, {"word": "например", "count": 17}, {"word": "около", "count": 17}, {"word": "при", "count": 17}, {"word": "один", "count": 16}, {"word": "которое", "count": 15}, {"word": "город", "count": 14}, {"word": "различных", "count": 14}, {"word": "также", "count": 14}, {"word": "того", "count": 14}, {"word": "связи", "count": 13}, {"word": "система", "count": 13}, {"word": "системы", "count": 13}, {"word": "философии", "count": 13}]
+}

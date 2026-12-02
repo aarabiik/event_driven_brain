@@ -47,11 +47,14 @@ impl DecodeState {
 fn is_dangling_tail(low: &str) -> bool {
     matches!(
         low,
-        "его" | "него" | "её" | "ее" | "неё" | "их" | "них" | "это" | "то" | "того" | "этого"
-            | "этом" | "том" | "который" | "которая" | "которое" | "которые" | "которой"
-            | "которого" | "которых" | "которым" | "он" | "она" | "оно" | "они" | "мы" | "вы"
-            | "где" | "куда" | "откуда" | "почему" | "счёт" | "счет" | "довольно" | "очень"
-            | "более" | "менее" | "наиболее" | "также" | "поэтому" | "всего" | "около" | "тыс"
+        "его" | "него" | "её" | "ее" | "неё" | "нее" | "их" | "них" | "им" | "ими" | "ним"
+            | "ней" | "нём" | "нем" | "тем" | "том" | "это" | "то" | "того" | "этого" | "этом"
+            | "этой" | "этих" | "этими" | "такой" | "таким" | "таких" | "свой" | "своя"
+            | "своё" | "свои" | "своих" | "своим" | "своей" | "кого" | "чего" | "чему" | "кому"
+            | "который" | "которая" | "которое" | "которые" | "которой" | "которого" | "которых"
+            | "которым" | "он" | "она" | "оно" | "они" | "мы" | "вы" | "где" | "куда" | "откуда"
+            | "почему" | "счёт" | "счет" | "довольно" | "очень" | "более" | "менее" | "наиболее"
+            | "также" | "поэтому" | "всего" | "около" | "тыс" | "за" | "без" | "при" | "для"
     )
 }
 
@@ -64,7 +67,9 @@ fn is_incomplete_verb_end(low: &str) -> bool {
             | "стала" | "стало" | "стали" | "становится" | "позволяет" | "обеспечивает"
             | "определяет" | "получил" | "получила" | "получили" | "составляет" | "вызывает"
             | "образует" | "называет" | "называют" | "связан" | "связана" | "связано" | "связаны"
-            | "следует" | "возникает"
+            | "следует" | "возникает" | "делает" | "означает" | "состоит" | "приводит" | "начинает"
+            | "продолжает" | "помогает" | "изучает" | "описывает" | "требует" | "использует"
+            | "отличается" | "считается" | "остаётся"
     )
 }
 
@@ -297,7 +302,7 @@ pub fn beam_search_morph_decode_with_ngram(
             7.0
         } else {
             0.0
-        } + if clean_end { 6.0 } else { -8.0 } + sweet_spot
+        } + if clean_end { 8.0 } else { -22.0 } + sweet_spot
     };
 
     let best = finished_beams
@@ -315,7 +320,7 @@ pub fn beam_search_morph_decode_with_ngram(
     }
     // Обрезаем висячий хвост (предлоги, союзы, частицы, прилагательные, местоимения и висячие переходные глаголы)
     let mut trimmed = best.concepts.clone();
-    while trimmed.len() > 4 {
+    while trimmed.len() > 3 {
         let last_word = trimmed.last().unwrap().to_lowercase();
         let last_pos = MorphEngine::analyze(&last_word).0;
         let earlier_has_verb = trimmed[..trimmed.len() - 1]
@@ -424,6 +429,13 @@ impl BrainSystem {
                 || low.contains("учеб. пособие")
                 || low.contains("doi:")
                 || low.contains("сост.")
+                || low.contains(" ср. ")
+                || low.contains(" стар. ")
+                || low.contains(" мн. ")
+                || low.contains(" прил. ")
+                || low.contains(" устар. ")
+                || low.contains(" разг. ")
+                || low.contains("приветство")
             {
                 return true;
             }
@@ -625,8 +637,8 @@ impl BrainSystem {
 
         let mut used: HashSet<String> = HashSet::new();
         let first_toks = clean_hits.first().map(|h| extract_tokens(&h.text).len()).unwrap_or(0);
-        let first_end = if first_toks < 22 { 2 } else { 1 };
-        let pool1 = build_pool(0..first_end, 0, 12, &used);
+        let first_end = if first_toks < 10 && clean_hits.len() >= 2 { 2 } else { 1 };
+        let pool1 = build_pool(0..first_end, 0, 10, &used);
         let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
         let mut sentences: Vec<String> = Vec::new();
         let mut full_chain: Vec<String> = Vec::new();
@@ -638,8 +650,8 @@ impl BrainSystem {
             sentences.push(sent1.clone());
         }
 
-        let r2 = if first_end < clean_hits.len() { first_end..(first_end + 2) } else { 0..clean_hits.len() };
-        let pool2 = build_pool(r2, 35, 28, &used);
+        let r2 = if first_end < clean_hits.len() { first_end..(first_end + 1) } else { 0..clean_hits.len().min(1) };
+        let pool2 = build_pool(r2, 30, 22, &used);
         if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
             if chain2.len() >= 4 {
@@ -651,8 +663,8 @@ impl BrainSystem {
             }
         }
 
-        let r3 = if first_end + 2 < clean_hits.len() { (first_end + 2)..(first_end + 5) } else { 0..clean_hits.len() };
-        let pool3 = build_pool(r3, 85, 38, &used);
+        let r3 = if first_end + 1 < clean_hits.len() { (first_end + 1)..(first_end + 2) } else { 0..clean_hits.len().min(2) };
+        let pool3 = build_pool(r3, 70, 32, &used);
         if pool3.len() >= 12 {
             let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
             if chain3.len() >= 4 {

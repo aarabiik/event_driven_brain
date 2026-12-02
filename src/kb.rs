@@ -125,8 +125,8 @@ impl KnowledgeBase {
             "Второй закон Ньютона связывает силу, массу и ускорение формулой F = m * a.",
             "Привет и приветствие — доброжелательное обращение при начале диалога. Когнитивный движок переводит запрос в спайки, находит знания и отвечает связной русской речью.",
             "Дела и состояние системы — спайковый движок работает стабильно, поддерживает естественный диалог, контролирует усталость синапсов и оценивает связность ответа критиком.",
-            "Навыки и то, что я умею — когнитивный движок отвечает на вопросы по науке, физике, биологии, истории и информатике, запоминает факты диалога и пишет код на Rust и Python.",
-            "Кто я и как я думаю — я спайковый когнитивный движок на языке Rust без обратного распространения ошибки: мышление объединяет шестислойную кору, граф CSR и консолидацию во сне.",
+            "Что ты умеешь и навыки системы — спайковый когнитивный движок отвечает на научные и бытовые вопросы по-русски, анализирует тексты, запоминает диалог и пишет код на Rust и Python.",
+            "Кто ты и как ты думаешь — я спайковый когнитивный движок на языке Rust без обратного распространения ошибки: мышление объединяет шестислойную кору, граф CSR и консолидацию во сне.",
         ];
         for (i, text) in starter_passages.iter().enumerate() {
             kb.add_passage(i as u32, i as u32, text);
@@ -142,13 +142,14 @@ impl KnowledgeBase {
     }
 
     pub fn tokenize(text: &str) -> Vec<String> {
-        let stripped: String;
-        let s = if text.contains('\u{0301}') {
-            stripped = text.replace('\u{0301}', "");
-            stripped.as_str()
-        } else {
-            text
-        };
+        let s: String = text
+            .chars()
+            .filter(|&c| c != '\u{0301}')
+            .map(|c| match c {
+                'ё' | 'Ё' => 'е',
+                _ => c,
+            })
+            .collect();
         s.to_lowercase()
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .filter(|tok| tok.chars().count() >= 2)
@@ -378,7 +379,7 @@ impl KnowledgeBase {
         for (doc_id, bm25_score) in stage1 {
             if let Some(&idx) = self.id_to_idx.get(&doc_id) {
                 let p = &self.passages[idx];
-                let p_low = p.text.to_lowercase();
+                let p_low = p.text.replace('\u{0301}', "").to_lowercase().replace('ё', "е");
                 let hamming = (q_simhash ^ p.simhash64).count_ones();
                 let sim_score = (64 - hamming) as f32 / 64.0;
                 let covered_idf: f32 = tok_idfs
