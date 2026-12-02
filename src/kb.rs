@@ -71,6 +71,9 @@ pub struct KnowledgeBase {
     pub passages: Vec<PassageChunk>,
     pub inverted_index: HashMap<String, Vec<u32>>,
     pub doc_lengths: HashMap<u32, usize>,
+    pub total_doc_len: usize,
+    pub id_to_idx: HashMap<u32, usize>,
+    pub triple_sources: HashSet<u32>,
     pub avg_doc_len: f32,
     pub user_segment: UserSegment,
 }
@@ -88,6 +91,9 @@ impl KnowledgeBase {
             passages: Vec::new(),
             inverted_index: HashMap::new(),
             doc_lengths: HashMap::new(),
+            total_doc_len: 0,
+            id_to_idx: HashMap::new(),
+            triple_sources: HashSet::new(),
             avg_doc_len: 1.0,
             user_segment: UserSegment::new("dialogue_user"),
         }
@@ -163,21 +169,30 @@ impl KnowledgeBase {
     }
 
     pub fn add_triple(&mut self, triple: FactTriple) {
+        self.triple_sources.insert(triple.source_id);
         self.triples.push(triple);
     }
 
     pub fn add_passage(&mut self, id: u32, title_id: u32, text: &str) {
-        let tokens = Self::tokenize(text);
-        let simhash64 = Self::compute_simhash(text);
-        self.doc_lengths.insert(id, tokens.len().max(1));
+        self.add_passage_internal(id, title_id, text, None);
+    }
 
-        let mut seen = HashSet::new();
+    fn add_passage_internal(&mut self, id: u32, title_id: u32, text: &str, precomputed_simhash: Option<u64>) {
+        let tokens = Self::tokenize(text);
+        let simhash64 = precomputed_simhash.unwrap_or_else(|| Self::compute_simhash_tokens(&tokens));
+        let dlen = tokens.len().max(1);
+        let prev = self.doc_lengths.insert(id, dlen).unwrap_or(0);
+        self.total_doc_len = self.total_doc_len.saturating_sub(prev) + dlen;
+
+        let mut seen = HashSet::with_capacity(tokens.len());
         for tok in tokens {
             if seen.insert(tok.clone()) {
                 self.inverted_index.entry(tok).or_default().push(id);
             }
         }
 
+        let idx = self.passages.len();
+        self.id_to_idx.insert(id, idx);
         self.passages.push(PassageChunk {
             id,
             title_id,
@@ -185,8 +200,32 @@ impl KnowledgeBase {
             simhash64,
         });
 
-        let total_len: usize = self.doc_lengths.values().sum();
-        self.avg_doc_len = (total_len as f32 / self.doc_lengths.len().max(1) as f32).max(1.0);
+        self.avg_doc_len = (self.total_doc_len as f32 / self.doc_lengths.len().max(1) as f32).max(1.0);
+    }
+
+    fn compute_simhash_tokens(tokens: &[String]) -> u64 {
+        let mut v = [0i32; 64];
+        for tok in tokens {
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            for b in tok.as_bytes() {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x1000_0000_01b3);
+            }
+            for i in 0..64 {
+                if (h >> i) & 1 == 1 {
+                    v[i] += 1;
+                } else {
+                    v[i] -= 1;
+                }
+            }
+        }
+        let mut simhash = 0u64;
+        for i in 0..64 {
+            if v[i] > 0 {
+                simhash |= 1u64 << i;
+            }
+        }
+        simhash
     }
 
     /// Двухстадийный поиск: Стадия 1 (BM25 + SimHash top-128) -> Стадия 2 (реранк и top-K).
@@ -257,7 +296,8 @@ impl KnowledgeBase {
         let q_lower = query.to_lowercase();
         let mut hits: Vec<KbHit> = Vec::with_capacity(stage1.len() + user_hits.len());
         for (doc_id, bm25_score) in stage1 {
-            if let Some(p) = self.passages.iter().find(|p| p.id == doc_id) {
+            if let Some(&idx) = self.id_to_idx.get(&doc_id) {
+                let p = &self.passages[idx];
                 let p_low = p.text.to_lowercase();
                 let hamming = (q_simhash ^ p.simhash64).count_ones();
                 let sim_score = (64 - hamming) as f32 / 64.0;
@@ -272,7 +312,7 @@ impl KnowledgeBase {
                     0.0
                 };
                 let _ = &q_lower;
-                let triple_bonus = if self.triples.iter().any(|t| t.source_id == doc_id) {
+                let triple_bonus = if self.triple_sources.contains(&doc_id) {
                     0.15
                 } else {
                     0.0
@@ -356,22 +396,26 @@ impl KnowledgeBase {
         let mut pos = 0usize;
         let p_count = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap()) as usize;
         pos += 4;
+        kb.passages.reserve(p_count);
+        kb.doc_lengths.reserve(p_count);
+        kb.id_to_idx.reserve(p_count);
         for _ in 0..p_count {
             let id = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap());
             pos += 4;
             let title_id = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap());
             pos += 4;
-            let _simhash = u64::from_le_bytes(payload[pos..pos + 8].try_into().unwrap());
+            let simhash = u64::from_le_bytes(payload[pos..pos + 8].try_into().unwrap());
             pos += 8;
             let len = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap()) as usize;
             pos += 4;
             let text = String::from_utf8_lossy(&payload[pos..pos + len]).to_string();
             pos += len;
-            kb.add_passage(id, title_id, &text);
+            kb.add_passage_internal(id, title_id, &text, Some(simhash));
         }
 
         let t_count = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap()) as usize;
         pos += 4;
+        kb.triples.reserve(t_count);
         for _ in 0..t_count {
             let subject = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap());
             pos += 4;

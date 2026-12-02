@@ -95,6 +95,18 @@ fn load_split_ngrams(
             }
         }
     }
+    if let Ok(f) = File::open("data/raw/dict/wiki_science_ru.txt") {
+        let reader = BufReader::with_capacity(64 * 1024, f);
+        for line in reader.lines().map_while(Result::ok) {
+            train_lines.push(line);
+        }
+    }
+    if let Ok(f) = File::open("data/raw/dict/wiki_extra_ru.txt") {
+        let reader = BufReader::with_capacity(64 * 1024, f);
+        for line in reader.lines().map_while(Result::ok).take(25_000) {
+            train_lines.push(line);
+        }
+    }
     (train_lines, heldout_bigrams, heldout_unigrams, heldout_total.max(1))
 }
 

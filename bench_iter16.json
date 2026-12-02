@@ -1,0 +1,12 @@
+{
+  "unique_words": 2624,
+  "total_tokens": 7596,
+  "repeat_rate": 0.0003,
+  "distinct_1": 0.3454,
+  "distinct_2": 0.6566,
+  "agreement_rate": 1.0000,
+  "complete_structure_rate": 0.9300,
+  "nonsense_bigram_rate": 0.0507,
+  "heldout_perplexity": 5496.33,
+  "top_50": [{"word": "в", "count": 609}, {"word": "и", "count": 511}, {"word": "на", "count": 279}, {"word": "не", "count": 147}, {"word": "по", "count": 88}, {"word": "которых", "count": 81}, {"word": "с", "count": 69}, {"word": "время", "count": 60}, {"word": "месте", "count": 58}, {"word": "основе", "count": 58}, {"word": "человек", "count": 56}, {"word": "этом", "count": 55}, {"word": "более", "count": 54}, {"word": "включает", "count": 52}, {"word": "как", "count": 48}, {"word": "из", "count": 46}, {"word": "протяжении", "count": 45}, {"word": "его", "count": 43}, {"word": "содержит", "count": 42}, {"word": "является", "count": 41}, {"word": "работает", "count": 40}, {"word": "этого", "count": 40}, {"word": "а", "count": 39}, {"word": "быть", "count": 38}, {"word": "для", "count": 38}, {"word": "за", "count": 36}, {"word": "что", "count": 36}, {"word": "была", "count": 33}, {"word": "имеет", "count": 33}, {"word": "других", "count": 32}, {"word": "после", "count": 32}, {"word": "то", "count": 31}, {"word": "до", "count": 29}, {"word": "того", "count": 29}, {"word": "острове", "count": 28}, {"word": "при", "count": 26}, {"word": "используется", "count": 25}, {"word": "мнению", "count": 25}, {"word": "времени", "count": 24}, {"word": "могут", "count": 24}, {"word": "результате", "count": 23}, {"word": "есть", "count": 22}, {"word": "жизни", "count": 21}, {"word": "которой", "count": 21}, {"word": "от", "count": 21}, {"word": "стране", "count": 21}, {"word": "может", "count": 20}, {"word": "состоянию", "count": 20}, {"word": "был", "count": 18}, {"word": "во", "count": 18}]
+}
