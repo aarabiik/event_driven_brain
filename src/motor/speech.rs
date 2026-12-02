@@ -91,8 +91,16 @@ pub fn beam_search_morph_decode_with_ngram(
                         continue;
                     }
                 }
-                // Не начинаем предложение с предлога, союза или частицы
+                // Запрет невозможных стыков Prep -> Prep, Prep -> Conj, Conj -> Conj
                 let (pos, gender, number) = MorphEngine::analyze(lemma);
+                if let Some(p1) = prev1 {
+                    let p1_pos = MorphEngine::analyze(p1).0;
+                    if (p1_pos == Pos::Prep && matches!(pos, Pos::Prep | Pos::Conj | Pos::Particle))
+                        || (p1_pos == Pos::Conj && pos == Pos::Conj)
+                    {
+                        continue;
+                    }
+                }
                 if beam.concepts.is_empty() && matches!(pos, Pos::Prep | Pos::Conj | Pos::Particle) {
                     continue;
                 }
@@ -189,9 +197,16 @@ pub fn beam_search_morph_decode_with_ngram(
             .collect();
     }
 
+    // При финальном выборе луча предпочитаем грамматически завершённые (с подлежащим и сказуемым)
     let best = beams
         .into_iter()
-        .max_by(|a, b| a.score.partial_cmp(&b.score).unwrap_or(std::cmp::Ordering::Equal))
+        .max_by(|a, b| {
+            let a_has_v = a.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
+            let b_has_v = b.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
+            let a_adj = a.score + if a_has_v { 18.0 } else { 0.0 };
+            let b_adj = b.score + if b_has_v { 18.0 } else { 0.0 };
+            a_adj.partial_cmp(&b_adj).unwrap_or(std::cmp::Ordering::Equal)
+        })
         .unwrap_or_else(DecodeState::new);
 
     if best.concepts.is_empty() {
@@ -214,11 +229,16 @@ pub fn beam_search_morph_decode_with_ngram(
             break;
         }
     }
-    // Добавляем аккуратную пунктуацию перед подчинительными союзами и союзными словами
+    // Добавляем аккуратную пунктуацию перед подчинительными союзами и союзными словами (но не после предлога!)
     let mut punctuated: Vec<String> = Vec::with_capacity(trimmed.len());
     for (idx, w) in trimmed.iter().enumerate() {
         let lw = w.to_lowercase();
+        let prev_is_prep = punctuated
+            .last()
+            .map(|p| MorphEngine::analyze(p).0 == Pos::Prep)
+            .unwrap_or(false);
         if idx >= 2
+            && !prev_is_prep
             && !punctuated.last().map(|p| p.ends_with(',')).unwrap_or(false)
             && matches!(
                 lw.as_str(),
@@ -339,6 +359,8 @@ impl BrainSystem {
                             "что" | "как" | "его" | "она" | "они" | "это" | "был" | "были" | "было"
                                 | "при" | "для" | "или" | "под" | "над" | "так" | "год" | "года"
                                 | "году" | "лет" | "россии" | "только" | "также" | "может"
+                                | "ссср" | "территории" | "города" | "востоке" | "западе" | "севере"
+                                | "войны" | "москве" | "франции" | "века" | "веком" | "страны"
                         );
                         if !is_stop && w.chars().count() >= 4 && seen.insert(w.to_lowercase()) {
                             candidates.push((w.clone(), (pot * 0.18).min(0.92), 0.95, 0.05));

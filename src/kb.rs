@@ -253,18 +253,31 @@ impl KnowledgeBase {
         stage1.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         stage1.truncate(128);
 
-        // Стадия 2: Реранк с SimHash (POPCNT) и триплетами
+        // Стадия 2: Реранк с SimHash (POPCNT), точным совпадением всех ключевых слов запроса и триплетами
+        let q_lower = query.to_lowercase();
         let mut hits: Vec<KbHit> = Vec::with_capacity(stage1.len() + user_hits.len());
         for (doc_id, bm25_score) in stage1 {
             if let Some(p) = self.passages.iter().find(|p| p.id == doc_id) {
+                let p_low = p.text.to_lowercase();
                 let hamming = (q_simhash ^ p.simhash64).count_ones();
                 let sim_score = (64 - hamming) as f32 / 64.0;
+                let exact_match_bonus = if filtered_q.len() >= 2 && filtered_q.iter().all(|t| p_low.contains(*t)) {
+                    0.85
+                } else {
+                    0.0
+                };
+                let phrase_bonus = if filtered_q.len() >= 2 && p_low.contains(&filtered_q.join(" ")) {
+                    0.60
+                } else {
+                    0.0
+                };
+                let _ = &q_lower;
                 let triple_bonus = if self.triples.iter().any(|t| t.source_id == doc_id) {
                     0.15
                 } else {
                     0.0
                 };
-                let support = (bm25_score * 0.25 + sim_score * 0.5 + triple_bonus).min(1.0);
+                let support = (bm25_score * 0.25 + sim_score * 0.4 + triple_bonus + exact_match_bonus + phrase_bonus).min(2.0);
                 hits.push(KbHit {
                     passage_id: p.id,
                     text: p.text.clone(),
