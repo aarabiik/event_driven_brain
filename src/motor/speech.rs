@@ -1,7 +1,7 @@
 ﻿use crate::cortex::BrainSystem;
 use crate::io::concept_codec::ConceptCodec;
 use crate::io::text_stream::TextStreamCodec;
-use crate::lang::{MorphEngine, SlotAutomaton};
+use crate::lang::{MorphEngine, NgramModel, Pos, SlotAutomaton};
 use crate::types::sample_top_k_with_scores;
 use crate::viz::server::TelemetryServer;
 use std::collections::HashSet;
@@ -44,9 +44,11 @@ impl DecodeState {
     }
 }
 
-/// Стохастический Beam Search по активным концептам и чанкам с морфологическим согласованием.
-pub fn beam_search_morph_decode(
+/// Стохастический Beam Search по активным концептам и чанкам с морфологическим согласованием и n-граммами.
+pub fn beam_search_morph_decode_with_ngram(
     candidates: &[(String, f32, f32, f32)], // (lemma, activation, w_eff, fatigue)
+    ngram: Option<&NgramModel>,
+    ngram_weight: f32,
     max_len: usize,
     temperature: f32,
 ) -> (Vec<String>, String) {
@@ -66,11 +68,44 @@ pub fn beam_search_morph_decode(
     for _step in 0..limit {
         let mut next_candidates: Vec<(DecodeState, f32)> = Vec::new();
         for beam in &beams {
+            let prev1 = beam.concepts.last().map(|s| s.as_str());
+            let prev2 = if beam.concepts.len() >= 2 {
+                Some(beam.concepts[beam.concepts.len() - 2].as_str())
+            } else {
+                None
+            };
+
             for (lemma, activation, w_eff, fatigue) in candidates {
+                // Запрет на повтор биграммы подряд
+                if let (Some(p2), Some(p1)) = (prev2, prev1) {
+                    if p2 == p1 && p1 == lemma {
+                        continue;
+                    }
+                }
+
                 let (pos, gender, number) = MorphEngine::analyze(lemma);
                 let slot_fit = beam.automaton.slot_fit(pos);
-                let rep_penalty = if beam.used_lemmas.contains(lemma) { 2.5 } else { 0.0 };
+                let rep_penalty = if beam.used_lemmas.contains(lemma) { 3.0 } else { 0.0 };
+
+                // Мягкое ограничение на согласование (Adj + Noun)
+                let agree_bonus = if let Some(p1) = prev1 {
+                    let (p1_pos, p1_g, p1_n) = MorphEngine::analyze(p1);
+                    if p1_pos == Pos::Adj && pos == Pos::Noun {
+                        if p1_g == gender && p1_n == number { 0.8 } else { -1.2 }
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+
+                let lm_score = ngram
+                    .map(|m| m.score_next(prev2, prev1, lemma) * ngram_weight)
+                    .unwrap_or(0.0);
+
                 let step_score = alpha * activation + beta * w_eff + gamma * slot_fit
+                    + agree_bonus
+                    + lm_score
                     - delta * (fatigue + beam.fatigue_acc * 0.1)
                     - rep_penalty;
 
@@ -106,6 +141,14 @@ pub fn beam_search_morph_decode(
     (best.concepts, realized)
 }
 
+pub fn beam_search_morph_decode(
+    candidates: &[(String, f32, f32, f32)],
+    max_len: usize,
+    temperature: f32,
+) -> (Vec<String>, String) {
+    beam_search_morph_decode_with_ngram(candidates, None, 0.0, max_len, temperature)
+}
+
 impl BrainSystem {
     /// Основной конвейер генерации речи v2.0 с использованием 32k словаря и KnowledgeBase.
     pub fn generate_v2_speech(&mut self, prompt: &str, max_len: usize, temperature: f32) -> (String, Vec<String>) {
@@ -133,7 +176,44 @@ impl BrainSystem {
             }
         }
 
-        let (chain, text) = beam_search_morph_decode(&candidates, max_len, temperature);
+        let (chain, text) = beam_search_morph_decode_with_ngram(&candidates, None, 1.8, max_len, temperature);
+        self.clear_virtual_slots();
+        (text, chain)
+    }
+
+    pub fn generate_v2_speech_with_ngram(
+        &mut self,
+        prompt: &str,
+        ngram: &NgramModel,
+        ngram_weight: f32,
+        max_len: usize,
+        temperature: f32,
+    ) -> (String, Vec<String>) {
+        let hits = self.inject_kb_facts(prompt);
+        let mut candidates: Vec<(String, f32, f32, f32)> = Vec::new();
+        let mut seen = HashSet::new();
+
+        for hit in &hits {
+            for w in hit.text.split_whitespace().take(12) {
+                let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
+                if clean.chars().count() >= 3 && seen.insert(clean.to_lowercase()) {
+                    candidates.push((clean.to_string(), hit.kb_support.max(0.4), 1.0, 0.05));
+                }
+            }
+        }
+
+        if candidates.len() < 12 && !self.dynamic_vocab.is_empty() {
+            let hash_seed: usize = prompt.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+            let n = self.dynamic_vocab.len();
+            for i in 0..16 {
+                let w = &self.dynamic_vocab[(hash_seed + i * 17) % n];
+                if seen.insert(w.to_lowercase()) {
+                    candidates.push((w.clone(), 0.35, 0.8, 0.05));
+                }
+            }
+        }
+
+        let (chain, text) = beam_search_morph_decode_with_ngram(&candidates, Some(ngram), ngram_weight, max_len, temperature);
         self.clear_virtual_slots();
         (text, chain)
     }

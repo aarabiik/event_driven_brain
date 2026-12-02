@@ -166,8 +166,12 @@ fn main() {
     let mut log_prob_sum = 0.0f64;
     let mut samples = Vec::new();
 
+    let ngram_model = event_driven_brain::lang::NgramModel::from_lines(
+        brain.kb.passages.iter().take(15_000).map(|p| p.text.as_str()),
+    );
+
     for (idx, prompt) in prompts.iter().enumerate() {
-        let (ru, _chain) = brain.generate_v2_speech(prompt, 12, 0.0);
+        let (ru, _chain) = brain.generate_v2_speech_with_ngram(prompt, &ngram_model, 2.2, 12, 0.0);
         if idx < 20 {
             samples.push(format!("[{}] Q: {}\nA: {}\n", idx + 1, prompt, ru));
         }

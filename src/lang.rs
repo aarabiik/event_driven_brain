@@ -570,9 +570,6 @@ impl MorphEngine {
         }
 
         let mut joined = out.join(" ");
-        if let Some(first) = joined.get_mut(0..1) {
-            first.make_ascii_uppercase();
-        }
         // Капитализация первой кириллической буквы
         let mut chars = joined.chars();
         if let Some(first_c) = chars.next() {
@@ -583,6 +580,61 @@ impl MorphEngine {
             joined.push('.');
         }
         joined
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NgramModel {
+    pub unigrams: std::collections::HashMap<String, u32>,
+    pub bigrams: std::collections::HashMap<(String, String), u32>,
+    pub trigrams: std::collections::HashMap<(String, String, String), u32>,
+    pub total_tokens: u64,
+}
+
+impl NgramModel {
+    pub fn from_lines<'a, I: Iterator<Item = &'a str>>(lines: I) -> Self {
+        let mut m = Self::default();
+        for line in lines {
+            let toks: Vec<String> = line
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|s| s.chars().count() >= 2)
+                .map(|s| s.to_string())
+                .collect();
+            for i in 0..toks.len() {
+                *m.unigrams.entry(toks[i].clone()).or_insert(0) += 1;
+                m.total_tokens += 1;
+                if i + 1 < toks.len() {
+                    *m.bigrams.entry((toks[i].clone(), toks[i + 1].clone())).or_insert(0) += 1;
+                }
+                if i + 2 < toks.len() {
+                    *m.trigrams
+                        .entry((toks[i].clone(), toks[i + 1].clone(), toks[i + 2].clone()))
+                        .or_insert(0) += 1;
+                }
+            }
+        }
+        m
+    }
+
+    #[inline]
+    pub fn score_next(&self, prev2: Option<&str>, prev1: Option<&str>, next: &str) -> f32 {
+        let n_low = next.to_lowercase();
+        let mut score = 0.0f32;
+        if let (Some(p2), Some(p1)) = (prev2, prev1) {
+            if let Some(&c3) = self.trigrams.get(&(p2.to_lowercase(), p1.to_lowercase(), n_low.clone())) {
+                score += (c3 as f32 + 1.0).ln() * 2.0;
+            }
+        }
+        if let Some(p1) = prev1 {
+            if let Some(&c2) = self.bigrams.get(&(p1.to_lowercase(), n_low.clone())) {
+                score += (c2 as f32 + 1.0).ln() * 1.2;
+            }
+        }
+        if let Some(&c1) = self.unigrams.get(&n_low) {
+            score += (c1 as f32 + 1.0).ln() * 0.15;
+        }
+        score
     }
 }
 
