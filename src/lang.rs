@@ -221,6 +221,22 @@ impl SlotAutomaton {
 pub struct MorphEngine;
 
 impl MorphEngine {
+    pub fn lemmatize(word: &str) -> String {
+        let lower = word.trim().to_lowercase();
+        if lower.chars().count() <= 3 {
+            return lower;
+        }
+        for suf in [
+            "иями", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими", "ая", "яя", "ое",
+            "ее", "ые", "ие", "ой", "ей", "ом", "ем", "ую", "юю", "ов", "ев", "ах", "ях",
+        ] {
+            if lower.ends_with(suf) && lower.len() > suf.len() + 2 {
+                return lower[..lower.len() - suf.len()].to_string();
+            }
+        }
+        lower
+    }
+
     pub fn prep_case(prep: &str) -> Case {
         match prep.to_lowercase().as_str() {
             "в" | "на" | "о" | "об" | "при" => Case::Prep,

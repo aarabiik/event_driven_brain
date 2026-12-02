@@ -24,3 +24,13 @@
 - `Distinct-2`: **0.4521**
 - `Agreement rate`: **0.8850**
 - `Bigram perplexity`: **56344.34** (очень высокая перплексия относительно русского корпуса)
+
+## Этап 2. Словарь и морфология (2026-12-02 12:27)
+- Добавлен `MorphEngine::lemmatize` в `src/lang.rs` и `BrainSystem::generate_v2_speech` в `src/motor/speech.rs` (использует `kb.query` + `dynamic_vocab` 32 768 слов).
+- Метрики после Этапа 2:
+  - `Unique output words`: **510** (было 296, +72%)
+  - `Total output tokens`: **2446** (было 1306)
+  - `Repeat rate`: **0.0000**
+  - `Distinct-1`: **0.2085**, `Distinct-2`: **0.4417**
+  - `Agreement rate`: **0.5600** (упало, т.к. свободная генерация без n-граммной модели — исправим на Этапе 3)
+  - `Bigram perplexity`: **60953.33**

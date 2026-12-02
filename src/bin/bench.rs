@@ -167,8 +167,7 @@ fn main() {
     let mut samples = Vec::new();
 
     for (idx, prompt) in prompts.iter().enumerate() {
-        let (ru, _chain, _, _) =
-            brain.generate_concept_dialogue_viz(prompt, &mut codec, 12, 0.0, None);
+        let (ru, _chain) = brain.generate_v2_speech(prompt, 12, 0.0);
         if idx < 20 {
             samples.push(format!("[{}] Q: {}\nA: {}\n", idx + 1, prompt, ru));
         }

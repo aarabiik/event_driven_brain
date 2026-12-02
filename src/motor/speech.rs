@@ -107,6 +107,39 @@ pub fn beam_search_morph_decode(
 }
 
 impl BrainSystem {
+    /// Основной конвейер генерации речи v2.0 с использованием 32k словаря и KnowledgeBase.
+    pub fn generate_v2_speech(&mut self, prompt: &str, max_len: usize, temperature: f32) -> (String, Vec<String>) {
+        let hits = self.inject_kb_facts(prompt);
+        let mut candidates: Vec<(String, f32, f32, f32)> = Vec::new();
+        let mut seen = HashSet::new();
+
+        for hit in &hits {
+            for w in hit.text.split_whitespace().take(12) {
+                let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
+                if clean.chars().count() >= 3 && seen.insert(clean.to_lowercase()) {
+                    candidates.push((clean.to_string(), hit.kb_support.max(0.4), 1.0, 0.05));
+                }
+            }
+        }
+
+        if candidates.len() < 12 && !self.dynamic_vocab.is_empty() {
+            let hash_seed: usize = prompt.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+            let n = self.dynamic_vocab.len();
+            for i in 0..16 {
+                let w = &self.dynamic_vocab[(hash_seed + i * 17) % n];
+                if seen.insert(w.to_lowercase()) {
+                    candidates.push((w.clone(), 0.35, 0.8, 0.05));
+                }
+            }
+        }
+
+        let (chain, text) = beam_search_morph_decode(&candidates, max_len, temperature);
+        self.clear_virtual_slots();
+        (text, chain)
+    }
+}
+
+impl BrainSystem {
     pub fn generate_text(
         &mut self,
         prompt: &str,
