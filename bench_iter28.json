@@ -1,0 +1,12 @@
+{
+  "unique_words": 3071,
+  "total_tokens": 6569,
+  "repeat_rate": 0.0002,
+  "distinct_1": 0.4675,
+  "distinct_2": 0.8378,
+  "agreement_rate": 0.9850,
+  "complete_structure_rate": 0.8150,
+  "nonsense_bigram_rate": 0.0579,
+  "heldout_perplexity": 14304.95,
+  "top_50": [{"word": "и", "count": 442}, {"word": "в", "count": 363}, {"word": "на", "count": 141}, {"word": "с", "count": 83}, {"word": "является", "count": 62}, {"word": "из", "count": 53}, {"word": "для", "count": 47}, {"word": "по", "count": 42}, {"word": "как", "count": 37}, {"word": "не", "count": 34}, {"word": "это", "count": 34}, {"word": "или", "count": 33}, {"word": "других", "count": 32}, {"word": "от", "count": 32}, {"word": "за", "count": 27}, {"word": "работает", "count": 25}, {"word": "всех", "count": 22}, {"word": "к", "count": 21}, {"word": "что", "count": 21}, {"word": "а", "count": 20}, {"word": "позволяет", "count": 20}, {"word": "представляет", "count": 19}, {"word": "его", "count": 17}, {"word": "человека", "count": 17}, {"word": "есть", "count": 16}, {"word": "имеет", "count": 15}, {"word": "их", "count": 15}, {"word": "один", "count": 15}, {"word": "при", "count": 14}, {"word": "её", "count": 13}, {"word": "земли", "count": 13}, {"word": "система", "count": 13}, {"word": "также", "count": 13}, {"word": "время", "count": 12}, {"word": "два", "count": 12}, {"word": "которые", "count": 12}, {"word": "составляет", "count": 12}, {"word": "того", "count": 12}, {"word": "все", "count": 11}, {"word": "года", "count": 11}, {"word": "они", "count": 11}, {"word": "различных", "count": 11}, {"word": "связи", "count": 11}, {"word": "так", "count": 11}, {"word": "до", "count": 10}, {"word": "него", "count": 10}, {"word": "несколько", "count": 10}, {"word": "но", "count": 10}, {"word": "помощью", "count": 10}, {"word": "после", "count": 10}]
+}

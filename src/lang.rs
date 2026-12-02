@@ -304,6 +304,27 @@ impl MorphEngine {
             return (Pos::Noun, Gender::Fem, Number::Sing);
         }
 
+        if lower == "третье" || lower == "последнее" || lower == "среднее" || lower == "внешнее" || lower == "внутреннее" {
+            return (Pos::Adj, Gender::Neut, Number::Sing);
+        }
+
+        if lower.ends_with("ание")
+            || lower.ends_with("ение")
+            || lower.ends_with("яние")
+            || lower.ends_with("оние")
+            || lower.ends_with("иние")
+            || lower.ends_with("уние")
+            || lower.ends_with("тие")
+            || lower.ends_with("вие")
+            || lower.ends_with("рие")
+            || lower.ends_with("дие")
+            || lower.ends_with("жие")
+            || lower.ends_with("лие")
+            || lower.ends_with("мие")
+        {
+            return (Pos::Noun, Gender::Neut, Number::Sing);
+        }
+
         if lower.ends_with("ться")
             || lower.ends_with("тись")
             || lower.ends_with("ать")
@@ -449,8 +470,8 @@ impl MorphEngine {
         if a.ends_with("ого") || a.ends_with("его") || a.ends_with("ому") || a.ends_with("ему") || a.ends_with("ом") || a.ends_with("ем") {
             return !n.ends_with("ые") && !n.ends_with("ие");
         }
-        // Средний род им./вин. (-ое, -ее)
-        if a.ends_with("ое") || a.ends_with("ее") {
+        // Средний род им./вин. (-ое, -ее, "третье")
+        if a.ends_with("ое") || a.ends_with("ее") || a == "третье" {
             return n.ends_with('о') || n.ends_with('е') || n.ends_with("мя");
         }
         // Мужской род им./вин. (-ый, -ий)
