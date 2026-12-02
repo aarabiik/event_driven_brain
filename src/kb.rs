@@ -279,6 +279,14 @@ impl KnowledgeBase {
                 .partial_cmp(&a.kb_support)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        // Фильтруем нерелевантный шум, если найдены сильные попадания
+        if let Some(best_sup) = hits.first().map(|h| h.kb_support) {
+            let min_sup = (best_sup * 0.55).max(0.25);
+            let filtered: Vec<KbHit> = hits.iter().filter(|h| h.kb_support >= min_sup).cloned().collect();
+            if filtered.len() >= 3 {
+                hits = filtered;
+            }
+        }
         hits.truncate(top_k);
         hits
     }

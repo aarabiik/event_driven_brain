@@ -106,7 +106,7 @@ pub fn beam_search_morph_decode_with_ngram(
                 let agree_bonus = if let Some(p1) = prev1 {
                     let (p1_pos, p1_g, p1_n) = MorphEngine::analyze(p1);
                     if p1_pos == Pos::Adj && pos == Pos::Noun {
-                        if MorphEngine::adj_noun_agree(p1, lemma) { 2.5 } else { -18.0 }
+                        if MorphEngine::adj_noun_agree(p1, lemma) { 2.5 } else { continue; }
                     } else if (p1_pos == Pos::Noun || p1_pos == Pos::Pronoun) && pos == Pos::Verb {
                         let v_plur = low.ends_with("ут") || low.ends_with("ют") || low.ends_with("ат") || low.ends_with("ят") || low.ends_with("ли") || low.ends_with("ются") || low.ends_with("ятся");
                         let v_sing = low.ends_with("ет") || low.ends_with("ит") || low.ends_with("ется") || low.ends_with("ится") || low.ends_with("лся") || low.ends_with("лась");
@@ -119,7 +119,7 @@ pub fn beam_search_morph_decode_with_ngram(
                             || (p1_g == crate::lang::Gender::Masc && (v_fem_past || v_neut_past))
                             || (p1_g == crate::lang::Gender::Neut && (v_fem_past || v_masc_past))
                         {
-                            -20.0
+                            continue;
                         } else {
                             3.0
                         }
@@ -141,8 +141,8 @@ pub fn beam_search_morph_decode_with_ngram(
                     })
                     .unwrap_or(0.0);
 
-                // Запрещаем нулевые биграммы начиная с 4-го слова (или если после 2 слов не нашлось связки)
-                if beam.concepts.len() >= 3 && lm_score <= 0.0 {
+                // Запрещаем нулевые биграммы начиная со 2-го слова
+                if beam.concepts.len() >= 1 && lm_score <= 0.0 {
                     continue;
                 }
 
@@ -192,20 +192,42 @@ pub fn beam_search_morph_decode_with_ngram(
     if best.concepts.is_empty() {
         return (vec!["pona".to_string()], "Я готов помочь.".to_string());
     }
-    // Обрезаем висячий хвост (предлоги, союзы, частицы, прилагательные, притяжательные местоимения на конце предложения)
+    // Обрезаем висячий хвост (предлоги, союзы, частицы, прилагательные, местоимения и относительные слова на конце)
     let mut trimmed = best.concepts.clone();
     while trimmed.len() > 4 {
         let last_word = trimmed.last().unwrap().to_lowercase();
         let last_pos = MorphEngine::analyze(&last_word).0;
-        let dangling_pron = matches!(last_word.as_str(), "его" | "её" | "ее" | "их" | "это" | "то" | "который" | "которая" | "которые" | "он" | "она");
-        if matches!(last_pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adj) || dangling_pron {
+        let dangling = matches!(
+            last_word.as_str(),
+            "его" | "него" | "её" | "ее" | "неё" | "их" | "них" | "это" | "то" | "того" | "этого"
+                | "этом" | "том" | "который" | "которая" | "которые" | "которой" | "которого"
+                | "он" | "она" | "они" | "где" | "куда" | "откуда" | "почему" | "счёт" | "счет"
+        );
+        if matches!(last_pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adj) || dangling {
             trimmed.pop();
         } else {
             break;
         }
     }
+    // Добавляем аккуратную пунктуацию перед подчинительными союзами и союзными словами
+    let mut punctuated: Vec<String> = Vec::with_capacity(trimmed.len());
+    for (idx, w) in trimmed.iter().enumerate() {
+        let lw = w.to_lowercase();
+        if idx >= 2
+            && !punctuated.last().map(|p| p.ends_with(',')).unwrap_or(false)
+            && matches!(
+                lw.as_str(),
+                "что" | "чтобы" | "который" | "которая" | "которое" | "которые" | "однако" | "но" | "если" | "потому"
+            )
+        {
+            if let Some(prev) = punctuated.last_mut() {
+                prev.push(',');
+            }
+        }
+        punctuated.push(w.clone());
+    }
     // Собираем фразу без искажения готовых словоформ корпуса
-    let mut realized = trimmed.join(" ");
+    let mut realized = punctuated.join(" ");
     let mut chars = realized.chars();
     if let Some(fc) = chars.next() {
         let rest: String = chars.collect();

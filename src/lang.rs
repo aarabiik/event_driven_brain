@@ -393,6 +393,9 @@ impl MorphEngine {
         {
             return (Pos::Noun, Gender::Fem, Number::Sing);
         }
+        if lower.ends_with("ова") || lower.ends_with("ева") || lower.ends_with("орода") || lower.ends_with("ерега") || lower.ends_with("лаза") {
+            return (Pos::Noun, Gender::Masc, Number::Plur);
+        }
         if lower.ends_with('а') || lower.ends_with('я') {
             return (Pos::Noun, Gender::Fem, Number::Sing);
         }
