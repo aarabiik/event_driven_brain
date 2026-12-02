@@ -233,7 +233,7 @@ pub fn beam_search_morph_decode_with_ngram_ctx(
                 let func_chain_penalty = if is_func && tail_func_cnt >= 2 { -12.0 } else { 0.0 };
                 let local_seq_bonus = if let (Some(lb), Some(p1)) = (local_bigrams, prev1) {
                     if lb.contains(&(p1.to_lowercase(), low.clone())) {
-                        2.6
+                        3.6
                     } else {
                         0.0
                     }
@@ -493,11 +493,11 @@ impl BrainSystem {
         let best_sup = clean_pool_hits.first().map(|h| h.kb_support).unwrap_or(0.0);
         let mut clean_hits: Vec<_> = clean_pool_hits
             .iter()
-            .filter(|h| h.kb_support >= (best_sup * 0.45).max(0.35))
+            .filter(|h| h.kb_support >= (best_sup * 0.58).max(0.40))
             .cloned()
             .collect();
-        if clean_hits.len() < 2 {
-            clean_hits = clean_pool_hits.into_iter().take(2).collect();
+        if clean_hits.is_empty() {
+            clean_hits = clean_pool_hits.into_iter().take(1).collect();
         }
 
         let extract_tokens = |text: &str| -> Vec<String> {
@@ -520,7 +520,7 @@ impl BrainSystem {
                 });
                 let is_abbr = (ends_sent && clen <= 3 && clean.chars().next().map(|c| c.is_uppercase()).unwrap_or(false))
                     || matches!(low.as_str(), "го" | "тыс" | "млн" | "млрд" | "руб" | "рис" | "см" | "др" | "изд" | "стр" | "ред" | "iii" | "vii" | "isbn");
-                if has_cyr && !is_abbr && NgramModel::is_valid_token(&low) {
+                if has_cyr && clen <= 22 && !is_abbr && NgramModel::is_valid_token(&low) {
                     let is_acronym = clen >= 2 && clean.chars().all(|c| !c.is_alphabetic() || c.is_uppercase());
                     let tok = if prev_ended && !is_acronym {
                         low
