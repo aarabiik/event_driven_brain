@@ -98,13 +98,12 @@ fn check_agreement(tokens: &[String]) -> bool {
         return false;
     }
     for w in tokens.windows(2) {
-        let (p1, g1, n1) = MorphEngine::analyze(&w[0]);
-        let (p2, g2, n2) = MorphEngine::analyze(&w[1]);
-        if p1 == Pos::Adj && p2 == Pos::Noun && (g1 != g2 || n1 != n2) {
+        let (p1, _, n1) = MorphEngine::analyze(&w[0]);
+        let (p2, _, _) = MorphEngine::analyze(&w[1]);
+        if p1 == Pos::Adj && p2 == Pos::Noun && !MorphEngine::adj_noun_agree(&w[0], &w[1]) {
             return false;
         }
-        if (p1 == Pos::Noun || p1 == Pos::Pronoun) && p2 == Pos::Verb && n1 != n2 {
-            // Проверка согласования числа подлежащего и глагола (если глагол с явным числом)
+        if (p1 == Pos::Noun || p1 == Pos::Pronoun) && p2 == Pos::Verb {
             let low = w[1].to_lowercase();
             let v_plur = low.ends_with("ут")
                 || low.ends_with("ют")

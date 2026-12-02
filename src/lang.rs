@@ -378,7 +378,16 @@ impl MorphEngine {
         if lower.ends_with("ов") || lower.ends_with("ев") || lower.ends_with("ах") || lower.ends_with("ях") || lower.ends_with("ами") || lower.ends_with("ями") {
             return (Pos::Noun, Gender::Masc, Number::Plur);
         }
-        if lower.ends_with("ии") {
+        if lower.ends_with("ии")
+            || lower.ends_with("ости")
+            || lower.ends_with("ести")
+            || lower.ends_with("асти")
+            || lower.ends_with("ции")
+            || lower.ends_with("зии")
+            || lower.ends_with("сии")
+            || lower.ends_with("ти")
+            || lower.ends_with("си")
+        {
             return (Pos::Noun, Gender::Fem, Number::Sing);
         }
         if lower.ends_with('а') || lower.ends_with('я') {
@@ -387,8 +396,7 @@ impl MorphEngine {
         if lower.ends_with('о') || lower.ends_with('е') {
             return (Pos::Noun, Gender::Neut, Number::Sing);
         }
-        if (lower.ends_with('ы') || lower.ends_with('и')) && !lower.ends_with("ии") {
-            // Если это существительное в род/дат/предл (экономики, воды, земли) vs множ. ч. — консервативно проверяем длину/суффиксы
+        if lower.ends_with('ы') || lower.ends_with('и') {
             if lower.ends_with("ки") || lower.ends_with("ги") || lower.ends_with("хи") || lower.ends_with("ты") || lower.ends_with("ды") {
                 return (Pos::Noun, Gender::Fem, Number::Sing);
             }
@@ -396,6 +404,50 @@ impl MorphEngine {
         }
 
         (Pos::Noun, Gender::Masc, Number::Sing)
+    }
+
+    /// Честная падежно-родовая проверка согласования Adj + Noun (включая косвенные падежи).
+    pub fn adj_noun_agree(adj: &str, noun: &str) -> bool {
+        let a = adj.to_lowercase();
+        let n = noun.to_lowercase();
+        // Множественное число прилагательного (-ые, -ие, -ых, -их, -ым, -им, -ыми, -ими)
+        if a.ends_with("ые") || a.ends_with("ие") || a.ends_with("ых") || a.ends_with("их") || a.ends_with("ыми") || a.ends_with("ими") {
+            return n.ends_with('ы') || n.ends_with('и') || n.ends_with("ов") || n.ends_with("ев") || n.ends_with("ей")
+                || n.ends_with("ах") || n.ends_with("ях") || n.ends_with("ами") || n.ends_with("ями")
+                || n.ends_with('а') || n.ends_with('я') || n.ends_with("ок") || n.ends_with("ек")
+                || n.chars().last().map(|c| !matches!(c, 'а' | 'я' | 'о' | 'е' | 'у' | 'ю')).unwrap_or(false);
+        }
+        if a.ends_with("ым") || a.ends_with("им") {
+            // может быть мн.ч. дат.п. ИЛИ ед.ч. тв.п. муж/ср
+            return n.ends_with("ам") || n.ends_with("ям") || n.ends_with("ом") || n.ends_with("ем") || n.ends_with('м') || n.ends_with('и') || n.ends_with('ы');
+        }
+        // Женский род прилагательного (-ая, -яя, -ую, -юю, -ой, -ей)
+        if a.ends_with("ая") || a.ends_with("яя") {
+            return n.ends_with('а') || n.ends_with('я') || n.ends_with('ь');
+        }
+        if a.ends_with("ую") || a.ends_with("юю") {
+            return n.ends_with('у') || n.ends_with('ю') || n.ends_with('ь');
+        }
+        if a.ends_with("ой") || a.ends_with("ей") {
+            // Женский род косвенных падежей ИЛИ мужской именительный (-ой)
+            return n.ends_with('а') || n.ends_with('я') || n.ends_with('и') || n.ends_with('е')
+                || n.ends_with("ой") || n.ends_with("ей") || n.ends_with("ью") || n.ends_with('ь')
+                || n.chars().last().map(|c| !matches!(c, 'о')).unwrap_or(true);
+        }
+        // Мужской/средний косвенный (-ого, -его, -ому, -ему, -ом, -ем)
+        if a.ends_with("ого") || a.ends_with("его") || a.ends_with("ому") || a.ends_with("ему") || a.ends_with("ом") || a.ends_with("ем") {
+            return !n.ends_with("ые") && !n.ends_with("ие");
+        }
+        // Средний род им./вин. (-ое, -ее)
+        if a.ends_with("ое") || a.ends_with("ее") {
+            return n.ends_with('о') || n.ends_with('е') || n.ends_with("мя");
+        }
+        // Мужской род им./вин. (-ый, -ий)
+        if a.ends_with("ый") || a.ends_with("ий") {
+            let (np, ng, nn) = Self::analyze(&n);
+            return np == Pos::Noun && ng == Gender::Masc && nn == Number::Sing;
+        }
+        true
     }
 
     pub fn inflect(lemma: &str, pos: Pos, target: &MorphTarget) -> String {

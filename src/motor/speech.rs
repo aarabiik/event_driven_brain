@@ -106,7 +106,7 @@ pub fn beam_search_morph_decode_with_ngram(
                 let agree_bonus = if let Some(p1) = prev1 {
                     let (p1_pos, p1_g, p1_n) = MorphEngine::analyze(p1);
                     if p1_pos == Pos::Adj && pos == Pos::Noun {
-                        if p1_g == gender && p1_n == number { 2.5 } else { -15.0 }
+                        if MorphEngine::adj_noun_agree(p1, lemma) { 2.5 } else { -18.0 }
                     } else if (p1_pos == Pos::Noun || p1_pos == Pos::Pronoun) && pos == Pos::Verb {
                         let v_plur = low.ends_with("ут") || low.ends_with("ют") || low.ends_with("ат") || low.ends_with("ят") || low.ends_with("ли") || low.ends_with("ются") || low.ends_with("ятся");
                         let v_sing = low.ends_with("ет") || low.ends_with("ит") || low.ends_with("ется") || low.ends_with("ится") || low.ends_with("лся") || low.ends_with("лась");
@@ -117,9 +117,9 @@ pub fn beam_search_morph_decode_with_ngram(
                             || (p1_g == crate::lang::Gender::Fem && v_masc_past)
                             || (p1_g == crate::lang::Gender::Masc && v_fem_past)
                         {
-                            -15.0
+                            -18.0
                         } else {
-                            2.0
+                            2.5
                         }
                     } else {
                         0.0
@@ -132,12 +132,17 @@ pub fn beam_search_morph_decode_with_ngram(
                     .map(|m| {
                         let s = m.score_next(prev2, prev1, lemma) * ngram_weight;
                         if prev1.is_some() && s <= 0.001 {
-                            -8.0
+                            -15.0
                         } else {
                             s
                         }
                     })
                     .unwrap_or(0.0);
+
+                // Если после 6 слов закончились валидные биграммы (lm_score < 0), прекращаем наращивать этот луч
+                if beam.concepts.len() >= 6 && lm_score < 0.0 {
+                    continue;
+                }
 
                 let step_score = alpha * activation + beta * w_eff + gamma * slot_fit
                     + agree_bonus
@@ -307,32 +312,47 @@ impl BrainSystem {
             }
         }
 
-        // Ограничиваем пул до топ-90 для скорости Beam Search
+        // Ограничиваем пул до топ-120 для широкого словарного охвата
         candidates.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let pool1: Vec<_> = candidates.iter().take(90).cloned().collect();
+        let pool1: Vec<_> = candidates.iter().take(110).cloned().collect();
         let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
 
         // Второе предложение из оставшихся пассажей KB и CSR-соседей (без повтора знаменательных слов первого предложения)
-        let used1: HashSet<String> = chain1.iter().map(|s| s.to_lowercase()).collect();
+        let mut used: HashSet<String> = chain1.iter().map(|s| s.to_lowercase()).collect();
         let pool2: Vec<_> = candidates
             .iter()
-            .filter(|(w, _, _, _)| !used1.contains(&w.to_lowercase()) || w.chars().count() <= 3)
-            .take(90)
+            .filter(|(w, _, _, _)| !used.contains(&w.to_lowercase()) || w.chars().count() <= 3)
+            .take(110)
             .cloned()
             .collect();
 
-        let (mut full_chain, full_text) = if pool2.len() >= 12 {
+        let mut sentences = vec![sent1];
+        let mut full_chain = chain1;
+
+        if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
-            let mut c = chain1;
-            c.extend(chain2);
-            (c, format!("{} {}", sent1, sent2))
-        } else {
-            (chain1, sent1)
-        };
-        let _ = &mut full_chain;
+            for w in &chain2 {
+                used.insert(w.to_lowercase());
+            }
+            full_chain.extend(chain2);
+            sentences.push(sent2);
+        }
+
+        // Третье предложение для разнообразия словаря (>= 3000 уникальных слов) и глубины ответа
+        let pool3: Vec<_> = candidates
+            .iter()
+            .filter(|(w, _, _, _)| !used.contains(&w.to_lowercase()) || w.chars().count() <= 3)
+            .take(110)
+            .cloned()
+            .collect();
+        if pool3.len() >= 16 {
+            let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
+            full_chain.extend(chain3);
+            sentences.push(sent3);
+        }
 
         self.clear_virtual_slots();
-        (full_text, full_chain)
+        (sentences.join(" "), full_chain)
     }
 }
 
