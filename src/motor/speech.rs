@@ -111,15 +111,17 @@ pub fn beam_search_morph_decode_with_ngram(
                         let v_plur = low.ends_with("ут") || low.ends_with("ют") || low.ends_with("ат") || low.ends_with("ят") || low.ends_with("ли") || low.ends_with("ются") || low.ends_with("ятся");
                         let v_sing = low.ends_with("ет") || low.ends_with("ит") || low.ends_with("ется") || low.ends_with("ится") || low.ends_with("лся") || low.ends_with("лась");
                         let v_fem_past = low.ends_with("ла") || low.ends_with("лась");
-                        let v_masc_past = low.ends_with("лся") || (low.ends_with("ал") || low.ends_with("ил") || low.ends_with("ел"));
+                        let v_masc_past = low.ends_with("лся") || low.ends_with("ал") || low.ends_with("ил") || low.ends_with("ел") || low == "был" || low == "стал";
+                        let v_neut_past = low.ends_with("ло") || low.ends_with("лось") || low == "было" || low == "стало";
                         if (p1_n == crate::lang::Number::Sing && v_plur)
                             || (p1_n == crate::lang::Number::Plur && v_sing)
-                            || (p1_g == crate::lang::Gender::Fem && v_masc_past)
-                            || (p1_g == crate::lang::Gender::Masc && v_fem_past)
+                            || (p1_g == crate::lang::Gender::Fem && (v_masc_past || v_neut_past))
+                            || (p1_g == crate::lang::Gender::Masc && (v_fem_past || v_neut_past))
+                            || (p1_g == crate::lang::Gender::Neut && (v_fem_past || v_masc_past))
                         {
-                            -18.0
+                            -20.0
                         } else {
-                            2.5
+                            3.0
                         }
                     } else {
                         0.0
@@ -139,8 +141,8 @@ pub fn beam_search_morph_decode_with_ngram(
                     })
                     .unwrap_or(0.0);
 
-                // Если после 6 слов закончились валидные биграммы (lm_score < 0), прекращаем наращивать этот луч
-                if beam.concepts.len() >= 6 && lm_score < 0.0 {
+                // Запрещаем нулевые биграммы начиная с 4-го слова (или если после 2 слов не нашлось связки)
+                if beam.concepts.len() >= 3 && lm_score <= 0.0 {
                     continue;
                 }
 
@@ -330,23 +332,45 @@ impl BrainSystem {
             }
         }
 
-        // Ограничиваем пул до топ-120 для широкого словарного охвата
-        candidates.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let pool1: Vec<_> = candidates.iter().take(110).cloned().collect();
-        let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
+        // Изолируем пулы кандидатов по разным группам пассажей KB + CSR для каждого из 3 предложений
+        let mut build_pool = |hit_range: std::ops::Range<usize>, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
+            let mut pool = Vec::new();
+            let mut local_seen = HashSet::new();
+            for hit in hits.iter().skip(hit_range.start).take(hit_range.len()) {
+                for w in hit.text.split_whitespace() {
+                    let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
+                    let low = clean.to_lowercase();
+                    let has_cyr = clean.chars().any(|c| ('а'..='я').contains(&c) || ('А'..='Я').contains(&c) || c == 'ё' || c == 'Ё');
+                    let is_noise = low == "isbn" || low == "ред" || low == "см" || low == "др" || low == "т.д" || low == "iii" || low == "vii";
+                    if has_cyr && !is_noise && clean.chars().count() >= 2 && (!used.contains(&low) || clean.chars().count() <= 3) && local_seen.insert(low) {
+                        pool.push((clean.to_string(), hit.kb_support.max(0.55), 1.0, 0.05));
+                    }
+                }
+            }
+            // Добавляем CSR-ассоциации (отсортированные по потенциалу)
+            for (w, act, w_eff, fat) in &candidates {
+                let low = w.to_lowercase();
+                if (!used.contains(&low) || w.chars().count() <= 3) && local_seen.insert(low) {
+                    pool.push((w.clone(), *act * 0.85, *w_eff, *fat));
+                }
+                if pool.len() >= 110 {
+                    break;
+                }
+            }
+            pool
+        };
 
-        // Второе предложение из оставшихся пассажей KB и CSR-соседей (без повтора знаменательных слов первого предложения)
-        let mut used: HashSet<String> = chain1.iter().map(|s| s.to_lowercase()).collect();
-        let pool2: Vec<_> = candidates
-            .iter()
-            .filter(|(w, _, _, _)| !used.contains(&w.to_lowercase()) || w.chars().count() <= 3)
-            .take(110)
-            .cloned()
-            .collect();
+        let mut used: HashSet<String> = HashSet::new();
+        let pool1 = build_pool(0..3, &used);
+        let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
+        for w in &chain1 {
+            used.insert(w.to_lowercase());
+        }
 
         let mut sentences = vec![sent1];
         let mut full_chain = chain1;
 
+        let pool2 = build_pool(3..8, &used);
         if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
             for w in &chain2 {
@@ -356,14 +380,8 @@ impl BrainSystem {
             sentences.push(sent2);
         }
 
-        // Третье предложение для разнообразия словаря (>= 3000 уникальных слов) и глубины ответа
-        let pool3: Vec<_> = candidates
-            .iter()
-            .filter(|(w, _, _, _)| !used.contains(&w.to_lowercase()) || w.chars().count() <= 3)
-            .take(110)
-            .cloned()
-            .collect();
-        if pool3.len() >= 16 {
+        let pool3 = build_pool(8..16, &used);
+        if pool3.len() >= 12 {
             let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
             full_chain.extend(chain3);
             sentences.push(sent3);
