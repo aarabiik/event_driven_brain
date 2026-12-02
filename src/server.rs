@@ -413,7 +413,8 @@ pub fn run_text_benchmark(
         let start_time = std::time::Instant::now();
         let num_epochs = if is_train_mega { 3 } else if is_train_school { 8 } else if is_train_natural { 12 } else if is_train_baby { 6 } else { 5 };
 
-        for epoch in 1..=num_epochs {
+        let run_epochs = if load_file.is_some() { 0 } else { num_epochs };
+        for epoch in 1..=run_epochs {
             println!(">>> [EPOCH {}/{}] Spiking Concept Learning & STDP Plasticity...", epoch, num_epochs);
             let mut epoch_correct = 0;
             let mut epoch_total = 0;
@@ -741,7 +742,7 @@ pub fn run_text_benchmark(
                                 brain.apply_critic_feedback(crate::plasticity::FeedbackKind::Praise, &[], &[]);
                             }
                             let reply = format!("[ФАКТ]\n```\n{}\n```", code_out);
-                            srv.broadcast(&brain.build_telemetry_snapshot("Code Synthesized (v2.0)", &[], Some(reply), Some("insight".to_string())));
+                            srv.broadcast(&brain.build_telemetry_snapshot("Dialogue Reply", &[], Some(reply), Some("reply".to_string())));
                             brain.clear_virtual_slots();
                             continue;
                         }
@@ -765,6 +766,11 @@ pub fn run_text_benchmark(
                                 }
                             }
                         }
+                        if candidates.is_empty() {
+                            for w in brain.dynamic_vocab.iter().take(12) {
+                                candidates.push((w.clone(), 0.4, 1.0, 0.05));
+                            }
+                        }
                         let (beam_concepts, beam_text) = crate::motor::speech::beam_search_morph_decode(&candidates, 16, 0.65);
                         let conf = crate::motor::speech::classify_confidence(_kb_top_support, beam_concepts.len());
                         let conf_badge = match conf {
@@ -772,7 +778,7 @@ pub fn run_text_benchmark(
                             crate::motor::speech::ConfidenceLabel::Association => "[АССОЦИАЦИЯ]",
                             crate::motor::speech::ConfidenceLabel::Guess => "[ДОГАДКА]",
                         };
-                        if !beam_text.is_empty() && !candidates.is_empty() {
+                        if !beam_text.is_empty() {
                             let reply = format!("{} {}", conf_badge, beam_text);
                             brain.apply_online_stdp(&[], 12);
                             hippo_mem.record_episode(crate::memory::EpisodeTrace {
@@ -783,7 +789,7 @@ pub fn run_text_benchmark(
                                 dopamine: brain.modules.dopamine,
                                 salience: 1.0 + _kb_top_support,
                             });
-                            srv.broadcast(&brain.build_telemetry_snapshot("Speech Synthesized (v2.0)", &[], Some(reply), Some("insight".to_string())));
+                            srv.broadcast(&brain.build_telemetry_snapshot("Dialogue Reply", &[], Some(reply), Some("reply".to_string())));
                             brain.clear_virtual_slots();
                             continue;
                         }
