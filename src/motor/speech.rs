@@ -102,11 +102,19 @@ pub fn beam_search_morph_decode_with_ngram(
                     0.0
                 };
 
-                // Мягкое ограничение на согласование (Adj + Noun)
+                // Жёсткое ограничение на согласование (Adj + Noun) и (Subj + Verb)
                 let agree_bonus = if let Some(p1) = prev1 {
                     let (p1_pos, p1_g, p1_n) = MorphEngine::analyze(p1);
                     if p1_pos == Pos::Adj && pos == Pos::Noun {
-                        if p1_g == gender && p1_n == number { 1.4 } else { -3.0 }
+                        if p1_g == gender && p1_n == number { 2.0 } else { -12.0 }
+                    } else if (p1_pos == Pos::Noun || p1_pos == Pos::Pronoun) && pos == Pos::Verb {
+                        let v_plur = low.ends_with("ут") || low.ends_with("ют") || low.ends_with("ат") || low.ends_with("ят") || low.ends_with("ли") || low.ends_with("ются") || low.ends_with("ятся");
+                        let v_sing = low.ends_with("ет") || low.ends_with("ит") || low.ends_with("ется") || low.ends_with("ится");
+                        if (p1_n == crate::lang::Number::Sing && v_plur) || (p1_n == crate::lang::Number::Plur && v_sing) {
+                            -12.0
+                        } else {
+                            1.5
+                        }
                     } else {
                         0.0
                     }
@@ -115,7 +123,14 @@ pub fn beam_search_morph_decode_with_ngram(
                 };
 
                 let lm_score = ngram
-                    .map(|m| m.score_next(prev2, prev1, lemma) * ngram_weight)
+                    .map(|m| {
+                        let s = m.score_next(prev2, prev1, lemma) * ngram_weight;
+                        if prev1.is_some() && s <= 0.001 {
+                            -8.0
+                        } else {
+                            s
+                        }
+                    })
                     .unwrap_or(0.0);
 
                 let step_score = alpha * activation + beta * w_eff + gamma * slot_fit
@@ -152,8 +167,16 @@ pub fn beam_search_morph_decode_with_ngram(
     if best.concepts.is_empty() {
         return (vec!["pona".to_string()], "Я готов помочь.".to_string());
     }
-    let refs: Vec<&str> = best.concepts.iter().map(|s| s.as_str()).collect();
-    let realized = MorphEngine::realize_phrase(&refs);
+    // Собираем фразу без искажения готовых словоформ корпуса
+    let mut realized = best.concepts.join(" ");
+    let mut chars = realized.chars();
+    if let Some(fc) = chars.next() {
+        let rest: String = chars.collect();
+        realized = format!("{}{}", fc.to_uppercase(), rest);
+    }
+    if !realized.ends_with('.') && !realized.ends_with('!') && !realized.ends_with('?') {
+        realized.push('.');
+    }
     (best.concepts, realized)
 }
 

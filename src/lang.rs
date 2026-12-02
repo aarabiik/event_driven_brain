@@ -683,7 +683,7 @@ impl NgramModel {
             if let Some(&c3) = self.trigrams.get(&(p2.to_lowercase(), p1.to_lowercase(), n_low.clone())) {
                 let c2_ctx = *self.bigrams.get(&(p2.to_lowercase(), p1.to_lowercase())).unwrap_or(&1) as f32;
                 let p_cond = (c3 as f32 + 0.1) / (c2_ctx + 1.0);
-                score += (p_cond / p_next.powf(0.55)).max(1.0).ln() * 2.2;
+                score += (p_cond.ln() + 8.0).max(0.5) * 2.0 - p_next.ln().abs() * 0.05;
             }
         }
         if let Some(p1) = prev1 {
@@ -691,7 +691,7 @@ impl NgramModel {
             if let Some(&c2) = self.bigrams.get(&(p1_low.clone(), n_low)) {
                 let c1_ctx = *self.unigrams.get(&p1_low).unwrap_or(&1) as f32;
                 let p_cond = (c2 as f32 + 0.1) / (c1_ctx + 1.0);
-                score += (p_cond / p_next.powf(0.55)).max(1.0).ln() * 1.4;
+                score += (p_cond.ln() + 8.0).max(0.2) * 1.3 - p_next.ln().abs() * 0.05;
             }
         }
         score
