@@ -378,13 +378,20 @@ impl MorphEngine {
         if lower.ends_with("ов") || lower.ends_with("ев") || lower.ends_with("ах") || lower.ends_with("ях") || lower.ends_with("ами") || lower.ends_with("ями") {
             return (Pos::Noun, Gender::Masc, Number::Plur);
         }
+        if lower.ends_with("ии") {
+            return (Pos::Noun, Gender::Fem, Number::Sing);
+        }
         if lower.ends_with('а') || lower.ends_with('я') {
             return (Pos::Noun, Gender::Fem, Number::Sing);
         }
         if lower.ends_with('о') || lower.ends_with('е') {
             return (Pos::Noun, Gender::Neut, Number::Sing);
         }
-        if lower.ends_with('ы') || lower.ends_with('и') {
+        if (lower.ends_with('ы') || lower.ends_with('и')) && !lower.ends_with("ии") {
+            // Если это существительное в род/дат/предл (экономики, воды, земли) vs множ. ч. — консервативно проверяем длину/суффиксы
+            if lower.ends_with("ки") || lower.ends_with("ги") || lower.ends_with("хи") || lower.ends_with("ты") || lower.ends_with("ды") {
+                return (Pos::Noun, Gender::Fem, Number::Sing);
+            }
             return (Pos::Noun, Gender::Masc, Number::Plur);
         }
 

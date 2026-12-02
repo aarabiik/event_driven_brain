@@ -94,10 +94,10 @@ pub fn beam_search_morph_decode_with_ngram(
                 let slot_fit = beam.automaton.slot_fit(pos);
                 let rep_penalty = 0.0f32;
 
-                // Бонус за наличие сказуемого-глагола, если его ещё нет в предложении
+                // Сильный бонус за наличие сказуемого-глагола, если его ещё нет в предложении
                 let has_verb = beam.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
                 let verb_bonus = if !has_verb && pos == Pos::Verb && beam.concepts.len() >= 1 {
-                    2.5
+                    12.0
                 } else {
                     0.0
                 };
@@ -106,14 +106,20 @@ pub fn beam_search_morph_decode_with_ngram(
                 let agree_bonus = if let Some(p1) = prev1 {
                     let (p1_pos, p1_g, p1_n) = MorphEngine::analyze(p1);
                     if p1_pos == Pos::Adj && pos == Pos::Noun {
-                        if p1_g == gender && p1_n == number { 2.0 } else { -12.0 }
+                        if p1_g == gender && p1_n == number { 2.5 } else { -15.0 }
                     } else if (p1_pos == Pos::Noun || p1_pos == Pos::Pronoun) && pos == Pos::Verb {
                         let v_plur = low.ends_with("ут") || low.ends_with("ют") || low.ends_with("ат") || low.ends_with("ят") || low.ends_with("ли") || low.ends_with("ются") || low.ends_with("ятся");
-                        let v_sing = low.ends_with("ет") || low.ends_with("ит") || low.ends_with("ется") || low.ends_with("ится");
-                        if (p1_n == crate::lang::Number::Sing && v_plur) || (p1_n == crate::lang::Number::Plur && v_sing) {
-                            -12.0
+                        let v_sing = low.ends_with("ет") || low.ends_with("ит") || low.ends_with("ется") || low.ends_with("ится") || low.ends_with("лся") || low.ends_with("лась");
+                        let v_fem_past = low.ends_with("ла") || low.ends_with("лась");
+                        let v_masc_past = low.ends_with("лся") || (low.ends_with("ал") || low.ends_with("ил") || low.ends_with("ел"));
+                        if (p1_n == crate::lang::Number::Sing && v_plur)
+                            || (p1_n == crate::lang::Number::Plur && v_sing)
+                            || (p1_g == crate::lang::Gender::Fem && v_masc_past)
+                            || (p1_g == crate::lang::Gender::Masc && v_fem_past)
+                        {
+                            -15.0
                         } else {
-                            1.5
+                            2.0
                         }
                     } else {
                         0.0
@@ -167,11 +173,13 @@ pub fn beam_search_morph_decode_with_ngram(
     if best.concepts.is_empty() {
         return (vec!["pona".to_string()], "Я готов помочь.".to_string());
     }
-    // Обрезаем висячий хвост (предлоги, союзы, частицы, прилагательные на конце предложения)
+    // Обрезаем висячий хвост (предлоги, союзы, частицы, прилагательные, притяжательные местоимения на конце предложения)
     let mut trimmed = best.concepts.clone();
     while trimmed.len() > 4 {
-        let last_pos = MorphEngine::analyze(trimmed.last().unwrap()).0;
-        if matches!(last_pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adj) {
+        let last_word = trimmed.last().unwrap().to_lowercase();
+        let last_pos = MorphEngine::analyze(&last_word).0;
+        let dangling_pron = matches!(last_word.as_str(), "его" | "её" | "ее" | "их" | "это" | "то" | "который" | "которая" | "которые" | "он" | "она");
+        if matches!(last_pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adj) || dangling_pron {
             trimmed.pop();
         } else {
             break;
@@ -301,11 +309,30 @@ impl BrainSystem {
 
         // Ограничиваем пул до топ-90 для скорости Beam Search
         candidates.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        candidates.truncate(90);
+        let pool1: Vec<_> = candidates.iter().take(90).cloned().collect();
+        let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
 
-        let (chain, text) = beam_search_morph_decode_with_ngram(&candidates, Some(ngram), ngram_weight, max_len, temperature);
+        // Второе предложение из оставшихся пассажей KB и CSR-соседей (без повтора знаменательных слов первого предложения)
+        let used1: HashSet<String> = chain1.iter().map(|s| s.to_lowercase()).collect();
+        let pool2: Vec<_> = candidates
+            .iter()
+            .filter(|(w, _, _, _)| !used1.contains(&w.to_lowercase()) || w.chars().count() <= 3)
+            .take(90)
+            .cloned()
+            .collect();
+
+        let (mut full_chain, full_text) = if pool2.len() >= 12 {
+            let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
+            let mut c = chain1;
+            c.extend(chain2);
+            (c, format!("{} {}", sent1, sent2))
+        } else {
+            (chain1, sent1)
+        };
+        let _ = &mut full_chain;
+
         self.clear_virtual_slots();
-        (text, chain)
+        (full_text, full_chain)
     }
 }
 
