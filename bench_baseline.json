@@ -1,0 +1,10 @@
+{
+  "unique_words": 296,
+  "total_tokens": 1306,
+  "repeat_rate": 0.0000,
+  "distinct_1": 0.2266,
+  "distinct_2": 0.4521,
+  "agreement_rate": 0.8850,
+  "perplexity": 56344.34,
+  "top_50": [{"word": "движется", "count": 30}, {"word": "что", "count": 28}, {"word": "тебя", "count": 26}, {"word": "если", "count": 25}, {"word": "энергия", "count": 24}, {"word": "любой", "count": 23}, {"word": "хорошо", "count": 23}, {"word": "говорит", "count": 22}, {"word": "почему", "count": 21}, {"word": "потому", "count": 19}, {"word": "создаёт", "count": 19}, {"word": "тебе", "count": 19}, {"word": "готов", "count": 18}, {"word": "задачей", "count": 18}, {"word": "помочь", "count": 18}, {"word": "то", "count": 18}, {"word": "учится", "count": 18}, {"word": "вода", "count": 17}, {"word": "на", "count": 16}, {"word": "большой", "count": 14}, {"word": "помнит", "count": 13}, {"word": "привет", "count": 13}, {"word": "рад", "count": 13}, {"word": "сейчас", "count": 13}, {"word": "ты", "count": 13}, {"word": "время", "count": 12}, {"word": "все", "count": 12}, {"word": "ищет", "count": 12}, {"word": "по", "count": 12}, {"word": "делу", "count": 11}, {"word": "максимально", "count": 11}, {"word": "отвечать", "count": 11}, {"word": "просто", "count": 11}, {"word": "слышит", "count": 11}, {"word": "стараюсь", "count": 11}, {"word": "человек", "count": 11}, {"word": "человеку", "count": 11}, {"word": "rust", "count": 10}, {"word": "движок", "count": 9}, {"word": "когнитивный", "count": 9}, {"word": "новому", "count": 9}, {"word": "понимает", "count": 9}, {"word": "меня", "count": 8}, {"word": "делюсь", "count": 7}, {"word": "диалога", "count": 7}, {"word": "много", "count": 7}, {"word": "мыслями", "count": 7}, {"word": "нашего", "count": 7}, {"word": "нашему", "count": 7}, {"word": "общению", "count": 7}]
+}
