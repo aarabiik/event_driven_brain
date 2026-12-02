@@ -144,9 +144,21 @@ pub fn beam_search_morph_decode_with_ngram(
                     continue;
                 }
 
+                // Запрет длинных цепочек из одних служебных/местоименных слов подряд (>= 3 слов)
+                let is_func = matches!(pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Pronoun);
+                let tail_func_cnt = beam
+                    .concepts
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .filter(|c| matches!(MorphEngine::analyze(c).0, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Pronoun))
+                    .count();
+                let func_chain_penalty = if is_func && tail_func_cnt >= 2 { -12.0 } else { 0.0 };
+
                 let step_score = alpha * activation + beta * w_eff + gamma * slot_fit
                     + agree_bonus
                     + verb_bonus
+                    + func_chain_penalty
                     + lm_score
                     - delta * (fatigue + beam.fatigue_acc * 0.1)
                     - rep_penalty;
@@ -291,10 +303,16 @@ impl BrainSystem {
                     .map(|(i, &p)| (i, p))
                     .collect();
                 scored_csr.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                for (idx, pot) in scored_csr.into_iter().take(64) {
+                for (idx, pot) in scored_csr.into_iter().take(96) {
                     if let Some(w) = self.dynamic_vocab.get(idx) {
-                        if seen.insert(w.to_lowercase()) {
-                            candidates.push((w.clone(), (pot * 0.15).min(0.9), 0.95, 0.05));
+                        let is_stop = matches!(
+                            w.as_str(),
+                            "что" | "как" | "его" | "она" | "они" | "это" | "был" | "были" | "было"
+                                | "при" | "для" | "или" | "под" | "над" | "так" | "год" | "года"
+                                | "году" | "лет" | "россии" | "только" | "также" | "может"
+                        );
+                        if !is_stop && w.chars().count() >= 4 && seen.insert(w.to_lowercase()) {
+                            candidates.push((w.clone(), (pot * 0.18).min(0.92), 0.95, 0.05));
                         }
                     }
                 }
