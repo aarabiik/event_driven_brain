@@ -271,14 +271,17 @@ impl MorphEngine {
                 return (Pos::Pronoun, g, n);
             }
             "в" | "на" | "с" | "со" | "из" | "для" | "о" | "об" | "к" | "ко" | "по" | "от"
-            | "до" | "у" | "без" | "под" | "над" | "через" | "про" | "при" => {
+            | "до" | "у" | "без" | "под" | "над" | "через" | "про" | "при" | "между" | "среди"
+            | "кроме" | "около" | "после" | "перед" | "вокруг" | "внутри" | "согласно" => {
                 return (Pos::Prep, Gender::Masc, Number::Sing);
             }
             "и" | "а" | "но" | "или" | "что" | "чтобы" | "если" | "то" | "как" | "когда"
-            | "потому" => {
+            | "однако" | "также" | "поэтому" | "потому" | "затем" | "причем" | "хотя" => {
                 return (Pos::Conj, Gender::Masc, Number::Sing);
             }
-            "не" | "ни" | "ли" | "бы" | "же" | "вот" | "да" | "нет" => {
+            "не" | "ни" | "ли" | "бы" | "же" | "вот" | "да" | "нет" | "лишь" | "только"
+            | "уже" | "ещё" | "еще" | "даже" | "более" | "менее" | "очень" | "всегда"
+            | "почти" | "здесь" | "там" | "тогда" | "например" | "конечно" | "помимо" => {
                 return (Pos::Particle, Gender::Masc, Number::Sing);
             }
             _ => {}
@@ -316,15 +319,38 @@ impl MorphEngine {
             || lower.ends_with("яя")
             || lower.ends_with("ое")
             || lower.ends_with("ее")
+            || lower.ends_with("ые")
+            || lower.ends_with("ие")
+            || lower.ends_with("ых")
+            || lower.ends_with("их")
+            || lower.ends_with("ым")
+            || lower.ends_with("им")
+            || lower.ends_with("ого")
+            || lower.ends_with("его")
+            || lower.ends_with("ому")
+            || lower.ends_with("ему")
+            || lower.ends_with("ую")
+            || lower.ends_with("юю")
         {
-            let g = if lower.ends_with("ая") || lower.ends_with("яя") {
+            let g = if lower.ends_with("ая") || lower.ends_with("яя") || lower.ends_with("ую") || lower.ends_with("юю") {
                 Gender::Fem
             } else if lower.ends_with("ое") || lower.ends_with("ее") {
                 Gender::Neut
             } else {
                 Gender::Masc
             };
-            return (Pos::Adj, g, Number::Sing);
+            let n = if lower.ends_with("ые")
+                || lower.ends_with("ие")
+                || lower.ends_with("ых")
+                || lower.ends_with("их")
+                || lower.ends_with("ыми")
+                || lower.ends_with("ими")
+            {
+                Number::Plur
+            } else {
+                Number::Sing
+            };
+            return (Pos::Adj, g, n);
         }
 
         if lower.ends_with("о") && lower.len() > 4 && !lower.ends_with("ство") && !lower.ends_with("ко") {
@@ -386,6 +412,25 @@ impl MorphEngine {
     }
 
     fn inflect_noun(lemma: &str, target: &MorphTarget) -> String {
+        // Не уродуем уже склонённые словоформы из корпуса и иностранные слова
+        if !lemma.chars().all(|c| ('а'..='я').contains(&c) || c == 'ё' || c == '-')
+            || lemma.ends_with("ом")
+            || lemma.ends_with("ем")
+            || lemma.ends_with("ов")
+            || lemma.ends_with("ев")
+            || lemma.ends_with("ах")
+            || lemma.ends_with("ях")
+            || lemma.ends_with("ами")
+            || lemma.ends_with("ями")
+            || lemma.ends_with("ой")
+            || lemma.ends_with("ей")
+            || lemma.ends_with("ии")
+            || lemma.ends_with("ия")
+            || lemma.ends_with("ы")
+            || lemma.ends_with("и")
+        {
+            return lemma.to_string();
+        }
         if target.number == Number::Plur {
             if target.case == Case::Nom || target.case == Case::Acc {
                 if lemma.ends_with('а') {
@@ -462,28 +507,32 @@ impl MorphEngine {
     }
 
     fn inflect_adj(lemma: &str, target: &MorphTarget) -> String {
-        let stem = if lemma.ends_with("ый")
+        let is_base = lemma.ends_with("ый")
             || lemma.ends_with("ий")
             || lemma.ends_with("ой")
             || lemma.ends_with("ая")
             || lemma.ends_with("яя")
             || lemma.ends_with("ое")
-            || lemma.ends_with("ее")
-        {
+            || lemma.ends_with("ее");
+        if !is_base {
+            return lemma.to_string();
+        }
+        let stem = {
             let mut chars = lemma.chars();
             chars.next_back();
             chars.next_back();
             chars.as_str()
-        } else {
-            return lemma.to_string();
         };
+        let last_ch = stem.chars().last().unwrap_or(' ');
+        let soft_7 = matches!(last_ch, 'г' | 'к' | 'х' | 'ж' | 'ш' | 'щ' | 'ч');
+        let y_or_i = if soft_7 { "и" } else { "ы" };
 
         if target.number == Number::Plur {
             return match target.case {
-                Case::Nom | Case::Acc => format!("{}ые", stem),
-                Case::Gen | Case::Prep => format!("{}ых", stem),
-                Case::Dat => format!("{}ым", stem),
-                Case::Inst => format!("{}ыми", stem),
+                Case::Nom | Case::Acc => format!("{}{}е", stem, y_or_i),
+                Case::Gen | Case::Prep => format!("{}{}х", stem, y_or_i),
+                Case::Dat => format!("{}{}м", stem, y_or_i),
+                Case::Inst => format!("{}{}ми", stem, y_or_i),
             };
         }
 
@@ -497,14 +546,14 @@ impl MorphEngine {
                 Case::Nom | Case::Acc => format!("{}ое", stem),
                 Case::Gen => format!("{}ого", stem),
                 Case::Dat => format!("{}ому", stem),
-                Case::Inst => format!("{}ым", stem),
+                Case::Inst => format!("{}{}м", stem, y_or_i),
                 Case::Prep => format!("{}ом", stem),
             },
             Gender::Masc => match target.case {
-                Case::Nom | Case::Acc => format!("{}ый", stem),
+                Case::Nom | Case::Acc => format!("{}{}й", stem, y_or_i),
                 Case::Gen => format!("{}ого", stem),
                 Case::Dat => format!("{}ому", stem),
-                Case::Inst => format!("{}ым", stem),
+                Case::Inst => format!("{}{}м", stem, y_or_i),
                 Case::Prep => format!("{}ом", stem),
             },
         }
