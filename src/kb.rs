@@ -237,13 +237,15 @@ impl KnowledgeBase {
         let q_simhash = Self::compute_simhash(query);
         let n_docs = (self.passages.len() + self.user_segment.passages.len()).max(1) as f32;
         let k1 = 1.5f32;
-        let b = 0.75f32;
+        let b = 0.20f32;
 
         // Стадия 1: BM25 по инвертированному индексу (игнорируем частые стоп-слова в запросе)
         let stop_words: HashSet<&str> = [
             "что", "как", "это", "такое", "почему", "зачем", "где", "когда", "кто",
             "про", "для", "или", "при", "под", "над", "без", "между", "через",
             "расскажи", "объясни", "покажи", "привет", "дела", "быть", "может",
+            "умеешь", "думаешь", "работает", "устроена", "устроен", "помогает",
+            "важно", "нужна", "нужно", "ты", "вы", "мы", "ли", "очень",
         ]
         .into_iter()
         .collect();
@@ -257,17 +259,47 @@ impl KnowledgeBase {
         }
 
         let mut scores: HashMap<u32, f32> = HashMap::new();
+        let mut tok_idfs: Vec<(String, String, f32)> = Vec::new();
         for tok in &filtered_q {
+            let mut matched_idf = 1.0f32;
+            let stem: String = tok.chars().take(5).collect();
             if let Some(doc_ids) = self.inverted_index.get(*tok) {
                 let df = doc_ids.len() as f32;
                 let idf = ((n_docs - df + 0.5) / (df + 0.5) + 1.0).ln().max(0.1);
+                matched_idf = idf;
+                let weight_idf = idf.powf(1.6);
                 for &doc_id in doc_ids {
-                    let dl = *self.doc_lengths.get(&doc_id).unwrap_or(&1) as f32;
-                    let bm25 = idf * (k1 + 1.0) / (1.0 + k1 * (1.0 - b + b * (dl / self.avg_doc_len)));
+                    let dl = (*self.doc_lengths.get(&doc_id).unwrap_or(&1) as f32).max(14.0);
+                    let bm25 = weight_idf * (k1 + 1.0) / (1.0 + k1 * (1.0 - b + b * (dl / self.avg_doc_len)));
                     *scores.entry(doc_id).or_insert(0.0) += bm25;
                 }
+            } else if tok.chars().count() >= 5 {
+                // Фоллбек по основе (>=5 симв.) для морфологических форм редких слов ("нейросеть" ~ "нейросет*")
+                let mut total_hits = 0usize;
+                for (k, doc_ids) in &self.inverted_index {
+                    if k.starts_with(&stem) {
+                        let df = (doc_ids.len() as f32).max(1.0);
+                        let idf = ((n_docs - df + 0.5) / (df + 0.5) + 1.0).ln().max(0.1);
+                        matched_idf = matched_idf.max(idf);
+                        let weight_idf = idf.powf(1.3);
+                        for &doc_id in doc_ids.iter().take(40) {
+                            let dl = (*self.doc_lengths.get(&doc_id).unwrap_or(&1) as f32).max(14.0);
+                            let bm25 = weight_idf * (k1 + 1.0) / (1.0 + k1 * (1.0 - b + b * (dl / self.avg_doc_len)));
+                            *scores.entry(doc_id).or_insert(0.0) += bm25 * 0.8;
+                        }
+                        total_hits += 1;
+                        if total_hits >= 16 {
+                            break;
+                        }
+                    }
+                }
             }
+            tok_idfs.push(((*tok).to_string(), stem, matched_idf));
         }
+
+        tok_idfs.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+        let rarest_tok = tok_idfs.first().map(|x| x.0.as_str()).unwrap_or("");
+        let rarest_stem = tok_idfs.first().map(|x| x.1.as_str()).unwrap_or("");
 
         // Учитываем UserSegment (append-only факты из диалога)
         let mut user_hits: Vec<KbHit> = Vec::new();
@@ -282,7 +314,7 @@ impl KnowledgeBase {
                 user_hits.push(KbHit {
                     passage_id: up.id,
                     text: up.text.clone(),
-                    kb_support: (overlap * 0.6 + sim_bonus * 0.4).min(1.0),
+                    kb_support: (overlap * 0.6 + sim_bonus * 0.4).min(2.0),
                     is_user_fact: true,
                 });
             }
@@ -292,7 +324,7 @@ impl KnowledgeBase {
         stage1.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         stage1.truncate(128);
 
-        // Стадия 2: Реранк с SimHash (POPCNT), точным совпадением всех ключевых слов запроса и триплетами
+        // Стадия 2: Реранк без раннего насыщения (.min(2.0) убрано), с бонусом обзорных определений и анти-шумом
         let q_lower = query.to_lowercase();
         let mut hits: Vec<KbHit> = Vec::with_capacity(stage1.len() + user_hits.len());
         for (doc_id, bm25_score) in stage1 {
@@ -301,23 +333,53 @@ impl KnowledgeBase {
                 let p_low = p.text.to_lowercase();
                 let hamming = (q_simhash ^ p.simhash64).count_ones();
                 let sim_score = (64 - hamming) as f32 / 64.0;
+                let covered_idf: f32 = tok_idfs
+                    .iter()
+                    .filter(|(t, st, _)| {
+                        p_low.contains(t.as_str()) || (st.chars().count() >= 5 && p_low.contains(st.as_str()))
+                    })
+                    .map(|(_, _, idf)| idf * 0.12)
+                    .sum();
                 let exact_match_bonus = if filtered_q.len() >= 2 && filtered_q.iter().all(|t| p_low.contains(*t)) {
-                    0.85
+                    0.95
                 } else {
                     0.0
                 };
                 let phrase_bonus = if filtered_q.len() >= 2 && p_low.contains(&filtered_q.join(" ")) {
-                    0.60
+                    0.75
                 } else {
                     0.0
                 };
-                let _ = &q_lower;
+                let lead_chars: String = p_low.chars().take(100).collect();
+                let has_rarest_lead = !rarest_tok.is_empty()
+                    && (lead_chars.contains(rarest_tok)
+                        || (rarest_stem.chars().count() >= 5 && lead_chars.contains(rarest_stem)));
+                let def_bonus = if p.text.chars().count() >= 110 && has_rarest_lead {
+                    if p.text.contains(" — ") || p.text.contains(" - ") {
+                        1.45
+                    } else {
+                        0.75
+                    }
+                } else {
+                    0.0
+                };
+                let stub_penalty = if p.text.chars().count() < 65
+                    || p_low.contains("малой советской энциклопедии")
+                    || p_low.contains("значения)")
+                    || (p_low.contains("футболист") && !q_lower.contains("футбол"))
+                    || (p_low.contains("фильм") && !q_lower.contains("фильм") && !q_lower.contains("кино"))
+                {
+                    -1.20
+                } else {
+                    0.0
+                };
                 let triple_bonus = if self.triple_sources.contains(&doc_id) {
                     0.15
                 } else {
                     0.0
                 };
-                let support = (bm25_score * 0.25 + sim_score * 0.4 + triple_bonus + exact_match_bonus + phrase_bonus).min(2.0);
+                let support = (bm25_score * 0.08 + sim_score * 0.4 + covered_idf + triple_bonus + exact_match_bonus + phrase_bonus + def_bonus + stub_penalty)
+                    .clamp(0.05, 6.0);
                 hits.push(KbHit {
                     passage_id: p.id,
                     text: p.text.clone(),

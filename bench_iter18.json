@@ -1,0 +1,12 @@
+{
+  "unique_words": 3426,
+  "total_tokens": 7846,
+  "repeat_rate": 0.0000,
+  "distinct_1": 0.4367,
+  "distinct_2": 0.8025,
+  "agreement_rate": 1.0000,
+  "complete_structure_rate": 0.8600,
+  "nonsense_bigram_rate": 0.0504,
+  "heldout_perplexity": 9022.11,
+  "top_50": [{"word": "в", "count": 652}, {"word": "и", "count": 636}, {"word": "на", "count": 155}, {"word": "с", "count": 96}, {"word": "не", "count": 62}, {"word": "для", "count": 46}, {"word": "других", "count": 41}, {"word": "из", "count": 41}, {"word": "является", "count": 41}, {"word": "к", "count": 40}, {"word": "что", "count": 40}, {"word": "по", "count": 39}, {"word": "а", "count": 30}, {"word": "от", "count": 28}, {"word": "как", "count": 27}, {"word": "за", "count": 25}, {"word": "время", "count": 23}, {"word": "имеет", "count": 23}, {"word": "связи", "count": 22}, {"word": "до", "count": 21}, {"word": "частности", "count": 21}, {"word": "другие", "count": 20}, {"word": "его", "count": 20}, {"word": "может", "count": 19}, {"word": "этой", "count": 19}, {"word": "виде", "count": 18}, {"word": "всех", "count": 18}, {"word": "также", "count": 18}, {"word": "можно", "count": 17}, {"word": "он", "count": 17}, {"word": "населения", "count": 16}, {"word": "несколько", "count": 16}, {"word": "стран", "count": 16}, {"word": "то", "count": 16}, {"word": "этом", "count": 16}, {"word": "или", "count": 15}, {"word": "российской", "count": 15}, {"word": "этого", "count": 15}, {"word": "же", "count": 14}, {"word": "о", "count": 14}, {"word": "один", "count": 14}, {"word": "одной", "count": 14}, {"word": "составляет", "count": 14}, {"word": "человека", "count": 14}, {"word": "этих", "count": 14}, {"word": "это", "count": 14}, {"word": "при", "count": 13}, {"word": "своей", "count": 13}, {"word": "системы", "count": 13}, {"word": "философии", "count": 13}]
+}

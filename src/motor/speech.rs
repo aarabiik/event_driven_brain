@@ -55,6 +55,19 @@ fn is_dangling_tail(low: &str) -> bool {
     )
 }
 
+fn is_incomplete_verb_end(low: &str) -> bool {
+    matches!(
+        low,
+        "является" | "являются" | "представляет" | "представляют" | "включает" | "включают"
+            | "содержит" | "содержат" | "имеет" | "имеют" | "может" | "могут" | "должен"
+            | "должна" | "должны" | "быть" | "был" | "была" | "было" | "были" | "стал"
+            | "стала" | "стало" | "стали" | "становится" | "позволяет" | "обеспечивает"
+            | "определяет" | "получил" | "получила" | "получили" | "составляет" | "вызывает"
+            | "образует" | "называет" | "называют" | "связан" | "связана" | "связано" | "связаны"
+            | "следует" | "возникает"
+    )
+}
+
 fn is_weak_start(low: &str) -> bool {
     matches!(
         low,
@@ -80,7 +93,7 @@ pub fn beam_search_morph_decode_with_ngram(
 
     let beam_width = 8usize;
     let limit = max_len.min(24).max(1);
-    let alpha = 1.0f32;
+    let alpha = 3.2f32;
     let beta = 0.8f32;
     let gamma = 0.6f32;
     let delta = 0.5f32;
@@ -132,9 +145,9 @@ pub fn beam_search_morph_decode_with_ngram(
                 let slot_fit = beam.automaton.slot_fit(pos);
                 let rep_penalty = 0.0f32;
 
-                // Сильный бонус за наличие сказуемого-глагола, если его ещё нет в предложении
+                // Сильный бонус за наличие сказуемого-глагола (в первой части предложения 1..=8)
                 let has_verb = beam.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
-                let verb_bonus = if !has_verb && pos == Pos::Verb && beam.concepts.len() >= 1 {
+                let verb_bonus = if !has_verb && pos == Pos::Verb && (1..=8).contains(&beam.concepts.len()) {
                     12.0
                 } else {
                     0.0
@@ -221,10 +234,10 @@ pub fn beam_search_morph_decode_with_ngram(
             .map(|(b, _)| b)
             .collect();
 
-        // <EOS> ранняя остановка: сохраняем грамматически завершённые лучи (6..=11 слов)
+        // <EOS> ранняя остановка: сохраняем грамматически завершённые лучи (6..=12 слов)
         for b in &beams {
             let blen = b.concepts.len();
-            if (6..=11).contains(&blen) {
+            if (6..=12).contains(&blen) {
                 let has_v = b.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
                 let has_s = b
                     .concepts
@@ -236,6 +249,7 @@ pub fn beam_search_morph_decode_with_ngram(
                         let lpos = MorphEngine::analyze(&llow).0;
                         if matches!(lpos, Pos::Noun | Pos::Verb | Pos::Adv)
                             && !is_dangling_tail(&llow)
+                            && !is_incomplete_verb_end(&llow)
                         {
                             finished_beams.push(b.clone());
                         }
@@ -260,12 +274,13 @@ pub fn beam_search_morph_decode_with_ngram(
             .any(|c| matches!(MorphEngine::analyze(c).0, Pos::Noun | Pos::Pronoun));
         let last_low = b.concepts.last().map(|s| s.to_lowercase()).unwrap_or_default();
         let last_pos = MorphEngine::analyze(&last_low).0;
-        let clean_end =
-            !is_dangling_tail(&last_low) && matches!(last_pos, Pos::Noun | Pos::Verb | Pos::Adv);
-        let sweet_spot = if (6..=11).contains(&blen) {
+        let clean_end = !is_dangling_tail(&last_low)
+            && !is_incomplete_verb_end(&last_low)
+            && matches!(last_pos, Pos::Noun | Pos::Verb | Pos::Adv);
+        let sweet_spot = if (7..=12).contains(&blen) {
             2.5
-        } else if blen >= 4 {
-            0.5
+        } else if blen >= 5 {
+            1.2
         } else {
             -8.0
         };
@@ -275,7 +290,7 @@ pub fn beam_search_morph_decode_with_ngram(
             7.0
         } else {
             0.0
-        } + if clean_end { 5.0 } else { -6.0 } + sweet_spot
+        } + if clean_end { 6.0 } else { -8.0 } + sweet_spot
     };
 
     let best = finished_beams
@@ -291,13 +306,17 @@ pub fn beam_search_morph_decode_with_ngram(
     if best.concepts.is_empty() {
         return (vec!["pona".to_string()], "Я готов помочь.".to_string());
     }
-    // Обрезаем висячий хвост (предлоги, союзы, частицы, прилагательные, местоимения и относительные слова на конце)
+    // Обрезаем висячий хвост (предлоги, союзы, частицы, прилагательные, местоимения и висячие переходные глаголы)
     let mut trimmed = best.concepts.clone();
     while trimmed.len() > 4 {
         let last_word = trimmed.last().unwrap().to_lowercase();
         let last_pos = MorphEngine::analyze(&last_word).0;
+        let earlier_has_verb = trimmed[..trimmed.len() - 1]
+            .iter()
+            .any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
         if matches!(last_pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adj)
             || is_dangling_tail(&last_word)
+            || (earlier_has_verb && is_incomplete_verb_end(&last_word))
         {
             trimmed.pop();
         } else {
@@ -460,7 +479,7 @@ impl BrainSystem {
             }
         }
 
-        // 2. Тематическая активация CSR-графа (отбираем редкие/содержательные ключи, фильтруя геополитические хабы)
+        // 2. Тематическая активация CSR-графа (отбираем редкие/содержательные ключи, фильтруя геополитические хабы и штампы)
         let is_hub_stop = |w: &str| -> bool {
             matches!(
                 w,
@@ -476,13 +495,17 @@ impl BrainSystem {
                     | "составе" | "районе" | "советский" | "российский" | "американский"
                     | "немецкий" | "первый" | "первая" | "второй" | "седьмого" | "основном"
                     | "более" | "менее" | "который" | "которая" | "которые" | "которой" | "которого" | "которых"
+                    | "занимает" | "периода" | "лишь" | "счёт" | "счет" | "анализов" | "час"
+                    | "премии" | "лауреат" | "советской" | "энциклопедии" | "роман" | "фильм" | "актёр"
+                    | "режиссёр" | "поэт" | "писатель" | "футболист" | "декабря" | "апреля" | "января"
+                    | "июля" | "марта" | "октября" | "ноября" | "сентября" | "августа" | "февраля"
+                    | "июня" | "созыва" | "учредительного" | "собрания"
             )
         };
 
         let mut csr_candidates: Vec<(String, f32, f32, f32)> = Vec::new();
         let mut csr_seen: HashSet<String> = HashSet::new();
         if !self.dynamic_vocab.is_empty() && self.csr.num_neurons > 0 {
-            // Приоритет менее частотным (высокий idx) словам промпта и чистых пассажей, чтобы не застревать в топ-100 хабах
             let mut active_ids: Vec<u32> = Vec::new();
             for (idx, word) in self.dynamic_vocab.iter().enumerate().rev() {
                 if idx >= self.csr.num_neurons {
@@ -490,7 +513,7 @@ impl BrainSystem {
                 }
                 if !is_hub_stop(word) && seed_words.contains(word) {
                     active_ids.push(idx as u32);
-                    if active_ids.len() >= 36 {
+                    if active_ids.len() >= 40 {
                         break;
                     }
                 }
@@ -505,60 +528,69 @@ impl BrainSystem {
                     .map(|(i, &p)| (i, p))
                     .collect();
                 scored_csr.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                for (idx, pot) in scored_csr.into_iter().take(160) {
+                for (idx, pot) in scored_csr.into_iter().take(240) {
                     if let Some(w) = self.dynamic_vocab.get(idx) {
                         if !is_hub_stop(w) && w.chars().count() >= 4 && csr_seen.insert(w.to_lowercase()) {
-                            csr_candidates.push((w.clone(), (pot * 0.16).clamp(0.32, 0.72), 0.95, 0.05));
+                            csr_candidates.push((w.clone(), (pot * 0.14).clamp(0.30, 0.65), 0.95, 0.05));
                         }
                     }
                 }
             }
         }
 
-        if csr_candidates.len() < 48 && !self.dynamic_vocab.is_empty() {
-            let hash_seed: usize = prompt.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+        let hash_seed: usize = prompt.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+        if csr_candidates.len() < 80 && !self.dynamic_vocab.is_empty() {
             let n = self.dynamic_vocab.len();
-            for i in 0..64 {
-                let w = &self.dynamic_vocab[(hash_seed + i * 29) % n];
+            for i in 0..96 {
+                let w = &self.dynamic_vocab[(hash_seed + i * 37) % n];
                 if !is_hub_stop(w) && w.chars().count() >= 4 && csr_seen.insert(w.to_lowercase()) {
-                    csr_candidates.push((w.clone(), 0.35, 0.85, 0.05));
+                    csr_candidates.push((w.clone(), 0.30, 0.85, 0.05));
                 }
             }
         }
 
-        // Изолируем пулы кандидатов: фокусируем каждое предложение на отдельном пассаже + своём срезе CSR + глаголах-связках
+        // Изолируем пулы кандидатов: фокусируем каждое предложение на отдельном пассаже + своём срезе CSR + фоллбек-глаголах
         let build_pool = |hit_range: std::ops::Range<usize>, csr_offset: usize, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
             let mut pool = Vec::new();
             let mut local_seen = HashSet::new();
+            let mut verb_count = 0usize;
             for hit in clean_hits.iter().skip(hit_range.start).take(hit_range.len()) {
+                let act = (hit.kb_support * 0.35).clamp(0.85, 1.40);
                 for tok in extract_tokens(&hit.text) {
                     let low = tok.to_lowercase();
+                    if MorphEngine::analyze(&low).0 == Pos::Verb {
+                        verb_count += 1;
+                    }
                     if (!used.contains(&low) || tok.chars().count() <= 3) && local_seen.insert(low) {
-                        pool.push((tok, hit.kb_support.max(0.75), 1.0, 0.05));
+                        pool.push((tok, act, 1.0, 0.05));
                     }
                 }
             }
-            for v in ["является", "представляет", "обеспечивает", "позволяет", "содержит", "определяет", "включает", "используется", "называется", "связан", "связана", "работает", "возникает", "образует", "сохраняет"] {
-                if local_seen.insert(v.to_string()) {
-                    pool.push((v.to_string(), 0.42, 0.9, 0.05));
+            // Добавляем связки только с низким весом (и при нехватке глаголов в пассаже), чтобы не подавлять живую лексику
+            if verb_count < 4 {
+                for v in ["является", "представляет", "обеспечивает", "позволяет", "определяет", "работает"] {
+                    if local_seen.insert(v.to_string()) {
+                        pool.push((v.to_string(), 0.22, 0.85, 0.05));
+                    }
                 }
             }
-            for (w, act, w_eff, fat) in csr_candidates.iter().skip(csr_offset) {
+            let off = if csr_candidates.is_empty() { 0 } else { (csr_offset + (hash_seed % 19)) % csr_candidates.len() };
+            for (w, act, w_eff, fat) in csr_candidates.iter().skip(off) {
                 let low = w.to_lowercase();
                 if (!used.contains(&low) || w.chars().count() <= 3) && local_seen.insert(low) {
                     pool.push((w.clone(), *act, *w_eff, *fat));
                 }
-                if pool.len() >= 115 {
+                if pool.len() >= 125 {
                     break;
                 }
             }
-            if pool.len() < 95 {
-                for (w, act, w_eff, fat) in csr_candidates.iter().take(csr_offset) {
+            if pool.len() < 105 {
+                for (w, act, w_eff, fat) in csr_candidates.iter().take(off) {
                     let low = w.to_lowercase();
                     if (!used.contains(&low) || w.chars().count() <= 3) && local_seen.insert(low) {
                         pool.push((w.clone(), *act, *w_eff, *fat));
                     }
-                    if pool.len() >= 115 {
+                    if pool.len() >= 125 {
                         break;
                     }
                 }
@@ -567,17 +599,22 @@ impl BrainSystem {
         };
 
         let mut used: HashSet<String> = HashSet::new();
-        let first_end = if clean_hits.first().map(|h| h.text.len()).unwrap_or(0) < 160 { 2 } else { 1 };
+        let first_toks = clean_hits.first().map(|h| extract_tokens(&h.text).len()).unwrap_or(0);
+        let first_end = if first_toks < 22 { 2 } else { 1 };
         let pool1 = build_pool(0..first_end, 0, &used);
         let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
-        for w in &chain1 {
-            used.insert(w.to_lowercase());
+        let mut sentences: Vec<String> = Vec::new();
+        let mut full_chain: Vec<String> = Vec::new();
+        if chain1.len() >= 4 {
+            for w in &chain1 {
+                used.insert(w.to_lowercase());
+            }
+            full_chain.extend(chain1);
+            sentences.push(sent1.clone());
         }
 
-        let mut sentences = vec![sent1];
-        let mut full_chain = chain1;
-
-        let pool2 = build_pool(first_end..(first_end + 2), 30, &used);
+        let r2 = if first_end < clean_hits.len() { first_end..(first_end + 2) } else { 0..clean_hits.len() };
+        let pool2 = build_pool(r2, 40, &used);
         if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
             if chain2.len() >= 4 {
@@ -589,13 +626,17 @@ impl BrainSystem {
             }
         }
 
-        let pool3 = build_pool((first_end + 2)..(first_end + 6), 70, &used);
+        let r3 = if first_end + 2 < clean_hits.len() { (first_end + 2)..(first_end + 6) } else { 0..clean_hits.len() };
+        let pool3 = build_pool(r3, 95, &used);
         if pool3.len() >= 12 {
             let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
             if chain3.len() >= 4 {
                 full_chain.extend(chain3);
                 sentences.push(sent3);
             }
+        }
+        if sentences.is_empty() {
+            sentences.push(sent1);
         }
 
         self.clear_virtual_slots();
