@@ -68,7 +68,13 @@ fn stream_corpus_lines() -> (Vec<String>, Vec<String>) {
         for path in files {
             if let Ok(f) = File::open(path) {
                 let reader = BufReader::with_capacity(64 * 1024, f);
-                for line in reader.lines().map_while(Result::ok) {
+                // Оставляем последние ~20% строк wiki_and_defs.txt как отложенный held-out для bench
+                let max_lines = if is_dict && path.to_string_lossy().contains("wiki_and_defs") {
+                    26_500
+                } else {
+                    usize::MAX
+                };
+                for line in reader.lines().map_while(Result::ok).take(max_lines) {
                     let cleaned = clean_markup(&line);
                     if cleaned.chars().count() < 8 {
                         continue;
@@ -188,24 +194,57 @@ fn stage_stdp0(brain: &mut BrainSystem, lines: &[String]) -> Vec<String> {
         }
     }
 
-    // Удержание Top-K = 48 исходящих связей на нейрон
-    let mut per_node: HashMap<usize, Vec<(usize, f32)>> = HashMap::new();
+    // Удержание Top-K = 48 исходящих связей на нейрон и запись в CsrGraph
+    let num_neurons = vocab.len().max(brain.csr.num_neurons).max(1);
+    let mut per_node: Vec<Vec<(u32, f32)>> = vec![Vec::new(); num_neurons];
     for ((u, v), w) in cooc {
-        per_node.entry(u).or_default().push((v, w));
+        if u < num_neurons && v < num_neurons {
+            per_node[u].push((v as u32, w));
+        }
     }
-    let mut kept_edges = 0usize;
-    for (_, list) in per_node.iter_mut() {
+
+    let mut row_ptr = Vec::with_capacity(num_neurons + 1);
+    let mut col_idx = Vec::new();
+    let mut base_weights = Vec::new();
+    let mut row_scale = Vec::with_capacity(num_neurons);
+    let mut offset: u32 = 0;
+
+    for u in 0..num_neurons {
+        row_ptr.push(offset);
+        let list = &mut per_node[u];
         list.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         list.truncate(TOP_K_EDGES);
-        kept_edges += list.len();
+        list.sort_by_key(|&(v, _)| v);
+
+        let max_abs = list.iter().map(|&(_, w)| w.abs()).fold(0.0f32, f32::max);
+        let scale = if max_abs > 1e-6 { max_abs / 127.0 } else { 1.0 / 127.0 };
+        row_scale.push(scale);
+        for &(v, w) in list.iter() {
+            col_idx.push(v);
+            base_weights.push((w / scale).round().clamp(-127.0, 127.0) as i8);
+            offset += 1;
+        }
     }
+    row_ptr.push(offset);
+    let kept_edges = col_idx.len();
+
+    brain.csr = event_driven_brain::store::CsrGraph {
+        num_neurons,
+        row_ptr,
+        col_idx,
+        base_weights,
+        row_scale,
+        overlay_delta: vec![0i16; kept_edges],
+        extra_edges: HashMap::new(),
+        fatigue: vec![0.0; num_neurons],
+    };
 
     let _ = std::fs::create_dir_all("data");
     let _ = std::fs::write("data/vocab.txt", vocab.join("\n"));
     brain.dynamic_vocab = vocab.clone();
 
     println!(
-        "[stdp0] Built {} dynamic vocab, kept {} Top-K={} PMI edges in {:.2} ms",
+        "[stdp0] Built {} dynamic vocab, wired {} Top-K={} PMI edges into CsrGraph in {:.2} ms",
         vocab.len(),
         kept_edges,
         TOP_K_EDGES,

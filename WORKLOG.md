@@ -47,3 +47,10 @@
 ## Этап 4. Награда и сон (2026-12-02 12:32)
 - В `src/plasticity/mod.rs` добавлен `BrainSystem::apply_coherence_reward` (награда за n-граммную связность и отсутствие повторов).
 - Добавлен unit-тест `test_coherence_reward_and_sleep_stability` (проверка дофамина 1.85 и сброса `fatigue` во сне).
+
+## Цикл итераций доработки (честный бенчмарк на 200 разнообразных промптах + held-out split)
+- **Итерация 1 (Честный baseline):** заменена генерация на 200 разных вопросов, добавлены `heldout_perplexity` (на последних 6 665 строках корпуса), `nonsense_bigram_rate`, `complete_structure_rate`.
+  - Метрики: `unique_words=818`, `agreement=0.5900`, `complete=0.5850`, `nonsense_bg=0.2858`, `heldout_ppl=8813.76`.
+  - Диагноз: 1) `trainer.rs` вычислял PMI, но не записывал рёбра в `brain.csr` (`data/core.ebg` пустой); 2) `generate_v2_speech_with_ngram` берёт кандидатов только из `.take(12)` слов первых пассажей KB (около 30-50 слов на запрос); 3) `MorphEngine::inflect` уродует уже склонённые словоформы (`"лишьы"`, `"однака"`, `"значительныеы"`).
+- **Итерация 2 (`trainer.rs`):** записал `1 154 819` Top-K=48 PMI-рёбер в `brain.csr` (`data/core.ebg`) и отделил train-сплит (`26 496` строк) от held-out (`6 665` строк).
+  - Метрики: `unique_words=806`, `agreement=0.6250`, `complete=0.5750`, `nonsense_bg=0.2946`, `heldout_ppl=9305.13`. (Пока CSR-граф ещё не подключён в генератор, метрики на одном уровне, но база честного held-out и CSR-весов готова.)
