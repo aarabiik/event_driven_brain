@@ -247,6 +247,19 @@ fn stage_kb(dict_lines: &[String], all_lines: &[String], vocab: &[String]) -> Kn
 
 fn stage_sft_rl(brain: &mut BrainSystem) {
     let t0 = Instant::now();
+    // Учебная программа по сложности: сначала короткие простые предложения, затем длиннее
+    let curriculum = [
+        "Спайковый движок работает быстро.",
+        "Память хранит важные факты.",
+        "Сон очищает слабые синапсы и закрепляет устойчивые связи.",
+        "Морфологический синтезатор согласует прилагательные и существительные по роду и падежу.",
+    ];
+    let ngram = event_driven_brain::lang::NgramModel::from_lines(curriculum.iter().copied());
+    for sent in &curriculum {
+        let toks = KnowledgeBase::tokenize(sent);
+        let _ = brain.apply_coherence_reward(&toks, &ngram, &[]);
+    }
+
     let hints = vec![
         "ast_fn".to_string(),
         "ast_var".to_string(),
