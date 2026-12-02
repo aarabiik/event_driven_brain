@@ -98,7 +98,7 @@ pub fn beam_search_morph_decode_with_ngram(
 
     let beam_width = 8usize;
     let limit = max_len.min(24).max(1);
-    let alpha = 3.2f32;
+    let alpha = 7.5f32;
     let beta = 0.8f32;
     let gamma = 0.6f32;
     let delta = 0.5f32;
@@ -195,8 +195,9 @@ pub fn beam_search_morph_decode_with_ngram(
 
                 let lm_score = ngram
                     .map(|m| {
-                        let s = m.score_next_with_prev3(prev3, prev2, prev1, lemma) * ngram_weight;
-                        if prev1.is_some() && s <= 0.001 {
+                        let raw_s = m.score_next_with_prev3(prev3, prev2, prev1, lemma);
+                        let s = raw_s.min(11.0) * ngram_weight;
+                        if prev1.is_some() && raw_s <= 0.001 {
                             -15.0
                         } else {
                             s
@@ -568,7 +569,7 @@ impl BrainSystem {
                 for (idx, pot) in scored_csr.into_iter().take(240) {
                     if let Some(w) = self.dynamic_vocab.get(idx) {
                         if !is_hub_stop(w) && w.chars().count() >= 4 && csr_seen.insert(w.to_lowercase()) {
-                            csr_candidates.push((w.clone(), (pot * 0.14).clamp(0.30, 0.65), 0.95, 0.05));
+                            csr_candidates.push((w.clone(), (pot * 0.10).clamp(0.22, 0.44), 0.95, 0.05));
                         }
                     }
                 }
@@ -581,36 +582,37 @@ impl BrainSystem {
             for i in 0..96 {
                 let w = &self.dynamic_vocab[(hash_seed + i * 37) % n];
                 if !is_hub_stop(w) && w.chars().count() >= 4 && csr_seen.insert(w.to_lowercase()) {
-                    csr_candidates.push((w.clone(), 0.30, 0.85, 0.05));
+                    csr_candidates.push((w.clone(), 0.22, 0.85, 0.05));
                 }
             }
         }
 
-        // Изолируем пулы кандидатов: 1-е предложение держится строго за топ-пассаж KB (минимум CSR-шума), 2 и 3 расширяются CSR
+        // Изолируем пулы кандидатов: 1-е предложение держится строго на топ-пассаже KB с позиционным приоритетом начала
         let build_pool = |hit_range: std::ops::Range<usize>, csr_offset: usize, csr_cap: usize, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
             let mut pool = Vec::new();
             let mut local_seen = HashSet::new();
             let mut verb_count = 0usize;
             for hit in clean_hits.iter().skip(hit_range.start).take(hit_range.len()) {
-                let act = (hit.kb_support * 0.35).clamp(1.00, 1.55);
-                for tok in extract_tokens(&hit.text) {
+                let base_act = (hit.kb_support * 0.35).clamp(1.15, 1.55);
+                for (tidx, tok) in extract_tokens(&hit.text).into_iter().enumerate() {
                     let low = tok.to_lowercase();
                     if MorphEngine::analyze(&low).0 == Pos::Verb {
                         verb_count += 1;
                     }
                     if (!used.contains(&low) || tok.chars().count() <= 3) && local_seen.insert(low) {
-                        pool.push((tok, act, 1.0, 0.05));
+                        let front_bias = if csr_cap == 0 && tidx < 5 { (5 - tidx) as f32 * 0.08 } else { 0.0 };
+                        pool.push((tok, base_act + front_bias, 1.0, 0.05));
                     }
                 }
             }
             if verb_count < 4 {
                 for v in ["является", "представляет", "обеспечивает", "позволяет", "определяет", "работает"] {
                     if local_seen.insert(v.to_string()) {
-                        pool.push((v.to_string(), 0.22, 0.85, 0.05));
+                        pool.push((v.to_string(), 0.20, 0.85, 0.05));
                     }
                 }
             }
-            let max_pool = if pool.len() >= 22 { pool.len() + csr_cap } else { 125 }.min(130);
+            let max_pool = if pool.len() >= 14 { pool.len() + csr_cap } else { 125 }.min(130);
             let off = if csr_candidates.is_empty() { 0 } else { (csr_offset + (hash_seed % 19)) % csr_candidates.len() };
             for (w, act, w_eff, fat) in csr_candidates.iter().skip(off) {
                 if pool.len() >= max_pool {
@@ -638,7 +640,7 @@ impl BrainSystem {
         let mut used: HashSet<String> = HashSet::new();
         let first_toks = clean_hits.first().map(|h| extract_tokens(&h.text).len()).unwrap_or(0);
         let first_end = if first_toks < 10 && clean_hits.len() >= 2 { 2 } else { 1 };
-        let pool1 = build_pool(0..first_end, 0, 10, &used);
+        let pool1 = build_pool(0..first_end, 0, 0, &used);
         let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
         let mut sentences: Vec<String> = Vec::new();
         let mut full_chain: Vec<String> = Vec::new();
@@ -651,7 +653,7 @@ impl BrainSystem {
         }
 
         let r2 = if first_end < clean_hits.len() { first_end..(first_end + 1) } else { 0..clean_hits.len().min(1) };
-        let pool2 = build_pool(r2, 30, 22, &used);
+        let pool2 = build_pool(r2, 30, 16, &used);
         if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
             if chain2.len() >= 4 {
@@ -664,7 +666,7 @@ impl BrainSystem {
         }
 
         let r3 = if first_end + 1 < clean_hits.len() { (first_end + 1)..(first_end + 2) } else { 0..clean_hits.len().min(2) };
-        let pool3 = build_pool(r3, 70, 32, &used);
+        let pool3 = build_pool(r3, 70, 26, &used);
         if pool3.len() >= 12 {
             let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
             if chain3.len() >= 4 {

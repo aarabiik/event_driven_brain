@@ -123,10 +123,10 @@ impl KnowledgeBase {
             "Бинарный поиск работает за O(log n) на отсортированном массиве, сужая границы left и right.",
             "Закон сохранения энергии утверждает, что полная энергия замкнутой системы остаётся постоянной во времени.",
             "Второй закон Ньютона связывает силу, массу и ускорение формулой F = m * a.",
-            "Привет и приветствие — доброжелательное обращение при начале диалога. Когнитивный движок переводит запрос в спайки, находит знания и отвечает связной русской речью.",
-            "Дела и состояние системы — спайковый движок работает стабильно, поддерживает естественный диалог, контролирует усталость синапсов и оценивает связность ответа критиком.",
-            "Что ты умеешь и навыки системы — спайковый когнитивный движок отвечает на научные и бытовые вопросы по-русски, анализирует тексты, запоминает диалог и пишет код на Rust и Python.",
-            "Кто ты и как ты думаешь — я спайковый когнитивный движок на языке Rust без обратного распространения ошибки: мышление объединяет шестислойную кору, граф CSR и консолидацию во сне.",
+            "Привет и приветствие — доброе обращение при начале диалога: система принимает текст, находит знания в памяти и даёт ясный ответ на русском языке.",
+            "Дела и состояние системы — всё работает хорошо и стабильно: нейронная память и база знаний готовы к работе и отвечают на вопросы.",
+            "Что ты умеешь — система умеет отвечать на научные и бытовые вопросы по-русски, объяснять явления природы и писать программы на Rust и Python.",
+            "Кто ты и как ты думаешь — это интеллектуальная нейронная система на основе памяти, ассоциаций и логических связей без обратного обучения.",
         ];
         for (i, text) in starter_passages.iter().enumerate() {
             kb.add_passage(i as u32, i as u32, text);
@@ -328,25 +328,39 @@ impl KnowledgeBase {
         let rarest_tok = tok_idfs.first().map(|x| x.0.as_str()).unwrap_or("");
         let rarest_stem = tok_idfs.first().map(|x| x.1.as_str()).unwrap_or("");
 
-        // Заголовочный/определенческий буст (BM25F): обзорные определения не отсекаются stage1.truncate(128)
+        // Заголовочный/определенческий буст (BM25F): учитываем и точное совпадение, и основу (>=5 симв.) + мультисловные заголовки
+        let mut title_hits: HashMap<u32, usize> = HashMap::new();
         for (tok, stem, idf) in &tok_idfs {
+            let mut seen_for_tok: HashSet<u32> = HashSet::new();
             if let Some(title_ids) = self.title_index.get(tok) {
                 for &doc_id in title_ids.iter().take(64) {
-                    *scores.entry(doc_id).or_insert(0.0) += idf * 8.0;
+                    if seen_for_tok.insert(doc_id) {
+                        *scores.entry(doc_id).or_insert(0.0) += idf * 8.5;
+                        *title_hits.entry(doc_id).or_insert(0) += 1;
+                    }
                 }
-            } else if stem.chars().count() >= 5 {
+            }
+            if stem.chars().count() >= 5 {
                 let mut cnt = 0usize;
                 for (k, title_ids) in &self.title_index {
                     if k.starts_with(stem.as_str()) {
                         for &doc_id in title_ids.iter().take(24) {
-                            *scores.entry(doc_id).or_insert(0.0) += idf * 5.0;
+                            if seen_for_tok.insert(doc_id) {
+                                *scores.entry(doc_id).or_insert(0.0) += idf * 5.0;
+                                *title_hits.entry(doc_id).or_insert(0) += 1;
+                            }
                         }
                         cnt += 1;
-                        if cnt >= 12 {
+                        if cnt >= 16 {
                             break;
                         }
                     }
                 }
+            }
+        }
+        for (doc_id, count) in title_hits {
+            if count >= 2 {
+                *scores.entry(doc_id).or_insert(0.0) += 18.0 * (count as f32);
             }
         }
 
