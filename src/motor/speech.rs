@@ -44,6 +44,28 @@ impl DecodeState {
     }
 }
 
+fn is_dangling_tail(low: &str) -> bool {
+    matches!(
+        low,
+        "его" | "него" | "её" | "ее" | "неё" | "их" | "них" | "это" | "то" | "того" | "этого"
+            | "этом" | "том" | "который" | "которая" | "которое" | "которые" | "которой"
+            | "которого" | "которых" | "которым" | "он" | "она" | "оно" | "они" | "мы" | "вы"
+            | "где" | "куда" | "откуда" | "почему" | "счёт" | "счет" | "довольно" | "очень"
+            | "более" | "менее" | "наиболее" | "также" | "поэтому" | "всего" | "около" | "тыс"
+    )
+}
+
+fn is_weak_start(low: &str) -> bool {
+    matches!(
+        low,
+        "который" | "которая" | "которое" | "которые" | "которого" | "которой" | "которых"
+            | "которым" | "его" | "её" | "ее" | "их" | "них" | "том" | "этом" | "того" | "этого"
+            | "тому" | "также" | "однако" | "поэтому" | "потому" | "хотя" | "если" | "чем"
+            | "что" | "чтобы" | "где" | "куда" | "откуда" | "когда" | "поскольку" | "зачастую"
+            | "всего" | "тыс" | "млн" | "др" | "см"
+    )
+}
+
 /// Стохастический Beam Search по активным концептам и чанкам с морфологическим согласованием и n-граммами.
 pub fn beam_search_morph_decode_with_ngram(
     candidates: &[(String, f32, f32, f32)], // (lemma, activation, w_eff, fatigue)
@@ -56,7 +78,7 @@ pub fn beam_search_morph_decode_with_ngram(
         return (vec!["pona".to_string()], "Я готов помочь.".to_string());
     }
 
-    let beam_width = 6usize;
+    let beam_width = 8usize;
     let limit = max_len.min(24).max(1);
     let alpha = 1.0f32;
     let beta = 0.8f32;
@@ -64,6 +86,7 @@ pub fn beam_search_morph_decode_with_ngram(
     let delta = 0.5f32;
 
     let mut beams = vec![DecodeState::new()];
+    let mut finished_beams: Vec<DecodeState> = Vec::new();
 
     for _step in 0..limit {
         let mut next_candidates: Vec<(DecodeState, f32)> = Vec::new();
@@ -101,7 +124,9 @@ pub fn beam_search_morph_decode_with_ngram(
                         continue;
                     }
                 }
-                if beam.concepts.is_empty() && matches!(pos, Pos::Prep | Pos::Conj | Pos::Particle) {
+                if beam.concepts.is_empty()
+                    && (matches!(pos, Pos::Prep | Pos::Conj | Pos::Particle) || is_weak_start(&low))
+                {
                     continue;
                 }
                 let slot_fit = beam.automaton.slot_fit(pos);
@@ -195,17 +220,71 @@ pub fn beam_search_morph_decode_with_ngram(
             .into_iter()
             .map(|(b, _)| b)
             .collect();
+
+        // <EOS> ранняя остановка: сохраняем грамматически завершённые лучи (6..=11 слов)
+        for b in &beams {
+            let blen = b.concepts.len();
+            if (6..=11).contains(&blen) {
+                let has_v = b.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
+                let has_s = b
+                    .concepts
+                    .iter()
+                    .any(|c| matches!(MorphEngine::analyze(c).0, Pos::Noun | Pos::Pronoun));
+                if has_v && has_s {
+                    if let Some(last) = b.concepts.last() {
+                        let llow = last.to_lowercase();
+                        let lpos = MorphEngine::analyze(&llow).0;
+                        if matches!(lpos, Pos::Noun | Pos::Verb | Pos::Adv)
+                            && !is_dangling_tail(&llow)
+                        {
+                            finished_beams.push(b.clone());
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    // При финальном выборе луча предпочитаем грамматически завершённые (с подлежащим и сказуемым)
-    let best = beams
+    // Выбираем лучший луч с нормализацией по длине (чтобы не доклеивать мусор после <EOS>)
+    let score_beam = |b: &DecodeState| -> f32 {
+        let blen = b.concepts.len();
+        if blen == 0 {
+            return f32::NEG_INFINITY;
+        }
+        let norm_len = (blen as f32).powf(0.65);
+        let base = b.score / norm_len;
+        let has_v = b.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
+        let has_s = b
+            .concepts
+            .iter()
+            .any(|c| matches!(MorphEngine::analyze(c).0, Pos::Noun | Pos::Pronoun));
+        let last_low = b.concepts.last().map(|s| s.to_lowercase()).unwrap_or_default();
+        let last_pos = MorphEngine::analyze(&last_low).0;
+        let clean_end =
+            !is_dangling_tail(&last_low) && matches!(last_pos, Pos::Noun | Pos::Verb | Pos::Adv);
+        let sweet_spot = if (6..=11).contains(&blen) {
+            2.5
+        } else if blen >= 4 {
+            0.5
+        } else {
+            -8.0
+        };
+        base + if has_v && has_s {
+            14.0
+        } else if has_v {
+            7.0
+        } else {
+            0.0
+        } + if clean_end { 5.0 } else { -6.0 } + sweet_spot
+    };
+
+    let best = finished_beams
         .into_iter()
+        .chain(beams)
         .max_by(|a, b| {
-            let a_has_v = a.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
-            let b_has_v = b.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
-            let a_adj = a.score + if a_has_v { 18.0 } else { 0.0 };
-            let b_adj = b.score + if b_has_v { 18.0 } else { 0.0 };
-            a_adj.partial_cmp(&b_adj).unwrap_or(std::cmp::Ordering::Equal)
+            score_beam(a)
+                .partial_cmp(&score_beam(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
         })
         .unwrap_or_else(DecodeState::new);
 
@@ -217,14 +296,9 @@ pub fn beam_search_morph_decode_with_ngram(
     while trimmed.len() > 4 {
         let last_word = trimmed.last().unwrap().to_lowercase();
         let last_pos = MorphEngine::analyze(&last_word).0;
-        let dangling = matches!(
-            last_word.as_str(),
-            "его" | "него" | "её" | "ее" | "неё" | "их" | "них" | "это" | "то" | "того" | "этого"
-                | "этом" | "том" | "который" | "которая" | "которые" | "которой" | "которого"
-                | "он" | "она" | "они" | "где" | "куда" | "откуда" | "почему" | "счёт" | "счет"
-                | "довольно" | "очень" | "более" | "менее" | "наиболее" | "также" | "поэтому"
-        );
-        if matches!(last_pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adj) || dangling {
+        if matches!(last_pos, Pos::Prep | Pos::Conj | Pos::Particle | Pos::Adj)
+            || is_dangling_tail(&last_word)
+        {
             trimmed.pop();
         } else {
             break;
@@ -313,32 +387,110 @@ impl BrainSystem {
         max_len: usize,
         temperature: f32,
     ) -> (String, Vec<String>) {
-        let hits = self.inject_kb_facts(prompt);
-        let mut candidates: Vec<(String, f32, f32, f32)> = Vec::new();
-        let mut seen = HashSet::new();
+        let raw_hits = self.inject_kb_facts(prompt);
 
-        // 1. Все релевантные слова из KB (фильтруем числа и мусор)
-        for hit in &hits {
-            for w in hit.text.split_whitespace() {
-                let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
-                let has_alpha = clean.chars().any(|c| c.is_alphabetic());
-                if has_alpha && clean.chars().count() >= 2 && seen.insert(clean.to_lowercase()) {
-                    candidates.push((clean.to_string(), hit.kb_support.max(0.5), 1.0, 0.05));
+        let is_biblio_hit = |text: &str| -> bool {
+            let low = text.to_lowercase();
+            if low.contains("isbn")
+                || low.contains("под ред")
+                || low.contains("изд-во")
+                || low.contains("док. фильм")
+                || low.contains("учеб. пособие")
+                || low.contains("doi:")
+                || low.contains("сост.")
+            {
+                return true;
+            }
+            let initials = text
+                .split_whitespace()
+                .filter(|t| {
+                    t.ends_with('.')
+                        && t.chars().count() <= 3
+                        && t.chars().next().map(|c| c.is_uppercase()).unwrap_or(false)
+                })
+                .count();
+            initials >= 2 || (initials >= 1 && text.len() < 150)
+        };
+
+        let mut clean_hits: Vec<_> = raw_hits.iter().filter(|h| !is_biblio_hit(&h.text)).cloned().collect();
+        if clean_hits.is_empty() {
+            clean_hits = raw_hits.clone();
+        }
+
+        let extract_tokens = |text: &str| -> Vec<String> {
+            let mut out = Vec::new();
+            let mut prev_ended = true;
+            for raw in text.split_whitespace() {
+                let ends_sent = raw.ends_with('.') || raw.ends_with('!') || raw.ends_with('?');
+                let clean = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
+                let clen = clean.chars().count();
+                let low = clean.to_lowercase();
+                let has_cyr = clean.chars().any(|c| {
+                    ('а'..='я').contains(&c) || ('А'..='Я').contains(&c) || c == 'ё' || c == 'Ё'
+                });
+                let is_abbr = (ends_sent && clen <= 3 && clean.chars().next().map(|c| c.is_uppercase()).unwrap_or(false))
+                    || matches!(low.as_str(), "тыс" | "млн" | "млрд" | "руб" | "рис" | "см" | "др" | "изд" | "стр" | "ред" | "iii" | "vii" | "isbn");
+                if has_cyr && !is_abbr && NgramModel::is_valid_token(&low) {
+                    let is_acronym = clen >= 2 && clean.chars().all(|c| !c.is_alphabetic() || c.is_uppercase());
+                    let tok = if prev_ended && !is_acronym {
+                        low
+                    } else if is_acronym || (!prev_ended && clean.chars().next().map(|c| c.is_uppercase()).unwrap_or(false)) {
+                        clean.to_string()
+                    } else {
+                        low
+                    };
+                    out.push(tok);
+                }
+                prev_ended = ends_sent || raw.ends_with(';') || raw.ends_with('—');
+            }
+            out
+        };
+
+        // 1. Собираем тематические ключи из промпта и топ-3 чистых пассажей для CSR-графа
+        let mut seed_words: HashSet<String> = crate::kb::KnowledgeBase::tokenize(prompt)
+            .into_iter()
+            .filter(|t| t.chars().count() >= 4)
+            .collect();
+        for hit in clean_hits.iter().take(3) {
+            for tok in extract_tokens(&hit.text) {
+                let low = tok.to_lowercase();
+                if low.chars().count() >= 5 {
+                    seed_words.insert(low);
                 }
             }
         }
 
-        // 2. Активация CSR-графа (1.15M PMI-связей по 32k словарю)
+        // 2. Тематическая активация CSR-графа (отбираем редкие/содержательные ключи, фильтруя геополитические хабы)
+        let is_hub_stop = |w: &str| -> bool {
+            matches!(
+                w,
+                "что" | "как" | "его" | "она" | "они" | "это" | "был" | "были" | "было" | "быть"
+                    | "при" | "для" | "или" | "под" | "над" | "так" | "год" | "года" | "году" | "лет"
+                    | "россии" | "только" | "также" | "может" | "могут" | "однако" | "поэтому"
+                    | "ссср" | "территории" | "города" | "городе" | "острове" | "остров"
+                    | "востоке" | "западе" | "севере" | "войны" | "москве" | "франции"
+                    | "века" | "веком" | "страны" | "стране" | "мира" | "мире" | "истории"
+                    | "человек" | "людей" | "жизни" | "время" | "времени" | "место" | "месте"
+                    | "части" | "часть" | "основе" | "результате" | "случае" | "качестве"
+                    | "образом" | "числе" | "области" | "целом" | "течение" | "народа" | "народов"
+                    | "составе" | "районе" | "советский" | "российский" | "американский"
+                    | "немецкий" | "первый" | "первая" | "второй" | "седьмого" | "основном"
+                    | "более" | "менее" | "который" | "которая" | "которые" | "которой" | "которого" | "которых"
+            )
+        };
+
+        let mut csr_candidates: Vec<(String, f32, f32, f32)> = Vec::new();
+        let mut csr_seen: HashSet<String> = HashSet::new();
         if !self.dynamic_vocab.is_empty() && self.csr.num_neurons > 0 {
+            // Приоритет менее частотным (высокий idx) словам промпта и чистых пассажей, чтобы не застревать в топ-100 хабах
             let mut active_ids: Vec<u32> = Vec::new();
-            let prompt_tokens = crate::kb::KnowledgeBase::tokenize(prompt);
-            for (idx, word) in self.dynamic_vocab.iter().enumerate() {
+            for (idx, word) in self.dynamic_vocab.iter().enumerate().rev() {
                 if idx >= self.csr.num_neurons {
-                    break;
+                    continue;
                 }
-                if prompt_tokens.iter().any(|pt| pt == word) || seen.contains(word) {
+                if !is_hub_stop(word) && seed_words.contains(word) {
                     active_ids.push(idx as u32);
-                    if active_ids.len() >= 32 {
+                    if active_ids.len() >= 36 {
                         break;
                     }
                 }
@@ -353,72 +505,70 @@ impl BrainSystem {
                     .map(|(i, &p)| (i, p))
                     .collect();
                 scored_csr.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                for (idx, pot) in scored_csr.into_iter().take(96) {
+                for (idx, pot) in scored_csr.into_iter().take(160) {
                     if let Some(w) = self.dynamic_vocab.get(idx) {
-                        let is_stop = matches!(
-                            w.as_str(),
-                            "что" | "как" | "его" | "она" | "они" | "это" | "был" | "были" | "было"
-                                | "при" | "для" | "или" | "под" | "над" | "так" | "год" | "года"
-                                | "году" | "лет" | "россии" | "только" | "также" | "может"
-                                | "ссср" | "территории" | "города" | "востоке" | "западе" | "севере"
-                                | "войны" | "москве" | "франции" | "века" | "веком" | "страны"
-                        );
-                        if !is_stop && w.chars().count() >= 4 && seen.insert(w.to_lowercase()) {
-                            candidates.push((w.clone(), (pot * 0.18).min(0.92), 0.95, 0.05));
+                        if !is_hub_stop(w) && w.chars().count() >= 4 && csr_seen.insert(w.to_lowercase()) {
+                            csr_candidates.push((w.clone(), (pot * 0.16).clamp(0.32, 0.72), 0.95, 0.05));
                         }
                     }
                 }
             }
         }
 
-        if candidates.len() < 32 && !self.dynamic_vocab.is_empty() {
+        if csr_candidates.len() < 48 && !self.dynamic_vocab.is_empty() {
             let hash_seed: usize = prompt.bytes().fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
             let n = self.dynamic_vocab.len();
-            for i in 0..32 {
-                let w = &self.dynamic_vocab[(hash_seed + i * 17) % n];
-                if seen.insert(w.to_lowercase()) {
-                    candidates.push((w.clone(), 0.35, 0.8, 0.05));
+            for i in 0..64 {
+                let w = &self.dynamic_vocab[(hash_seed + i * 29) % n];
+                if !is_hub_stop(w) && w.chars().count() >= 4 && csr_seen.insert(w.to_lowercase()) {
+                    csr_candidates.push((w.clone(), 0.35, 0.85, 0.05));
                 }
             }
         }
 
-        // Изолируем пулы кандидатов по разным группам пассажей KB + CSR для каждого из 3 предложений
-        let build_pool = |hit_range: std::ops::Range<usize>, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
+        // Изолируем пулы кандидатов: фокусируем каждое предложение на отдельном пассаже + своём срезе CSR + глаголах-связках
+        let build_pool = |hit_range: std::ops::Range<usize>, csr_offset: usize, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
             let mut pool = Vec::new();
             let mut local_seen = HashSet::new();
-            for hit in hits.iter().skip(hit_range.start).take(hit_range.len()) {
-                for w in hit.text.split_whitespace() {
-                    let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
-                    let low = clean.to_lowercase();
-                    let has_cyr = clean.chars().any(|c| ('а'..='я').contains(&c) || ('А'..='Я').contains(&c) || c == 'ё' || c == 'Ё');
-                    let is_noise = low == "isbn" || low == "ред" || low == "см" || low == "др" || low == "т.д" || low == "iii" || low == "vii";
-                    let is_valid = NgramModel::is_valid_token(&low);
-                    if has_cyr && !is_noise && is_valid && (!used.contains(&low) || clean.chars().count() <= 3) && local_seen.insert(low) {
-                        pool.push((clean.to_string(), hit.kb_support.max(0.55), 1.0, 0.05));
+            for hit in clean_hits.iter().skip(hit_range.start).take(hit_range.len()) {
+                for tok in extract_tokens(&hit.text) {
+                    let low = tok.to_lowercase();
+                    if (!used.contains(&low) || tok.chars().count() <= 3) && local_seen.insert(low) {
+                        pool.push((tok, hit.kb_support.max(0.75), 1.0, 0.05));
                     }
                 }
             }
-            // Добавляем нейтральные русские глаголы-связки, если в пуле мало сказуемых
-            for v in ["является", "представляет", "обеспечивает", "позволяет", "содержит", "определяет", "включает", "используется", "называется", "связан", "связана", "работает"] {
+            for v in ["является", "представляет", "обеспечивает", "позволяет", "содержит", "определяет", "включает", "используется", "называется", "связан", "связана", "работает", "возникает", "образует", "сохраняет"] {
                 if local_seen.insert(v.to_string()) {
-                    pool.push((v.to_string(), 0.40, 0.9, 0.05));
+                    pool.push((v.to_string(), 0.42, 0.9, 0.05));
                 }
             }
-            // Добавляем CSR-ассоциации (отсортированные по потенциалу)
-            for (w, act, w_eff, fat) in &candidates {
+            for (w, act, w_eff, fat) in csr_candidates.iter().skip(csr_offset) {
                 let low = w.to_lowercase();
                 if (!used.contains(&low) || w.chars().count() <= 3) && local_seen.insert(low) {
-                    pool.push((w.clone(), *act * 0.85, *w_eff, *fat));
+                    pool.push((w.clone(), *act, *w_eff, *fat));
                 }
-                if pool.len() >= 120 {
+                if pool.len() >= 115 {
                     break;
+                }
+            }
+            if pool.len() < 95 {
+                for (w, act, w_eff, fat) in csr_candidates.iter().take(csr_offset) {
+                    let low = w.to_lowercase();
+                    if (!used.contains(&low) || w.chars().count() <= 3) && local_seen.insert(low) {
+                        pool.push((w.clone(), *act, *w_eff, *fat));
+                    }
+                    if pool.len() >= 115 {
+                        break;
+                    }
                 }
             }
             pool
         };
 
         let mut used: HashSet<String> = HashSet::new();
-        let pool1 = build_pool(0..3, &used);
+        let first_end = if clean_hits.first().map(|h| h.text.len()).unwrap_or(0) < 160 { 2 } else { 1 };
+        let pool1 = build_pool(0..first_end, 0, &used);
         let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
         for w in &chain1 {
             used.insert(w.to_lowercase());
@@ -427,7 +577,7 @@ impl BrainSystem {
         let mut sentences = vec![sent1];
         let mut full_chain = chain1;
 
-        let pool2 = build_pool(3..8, &used);
+        let pool2 = build_pool(first_end..(first_end + 2), 30, &used);
         if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
             if chain2.len() >= 4 {
@@ -439,7 +589,7 @@ impl BrainSystem {
             }
         }
 
-        let pool3 = build_pool(8..16, &used);
+        let pool3 = build_pool((first_end + 2)..(first_end + 6), 70, &used);
         if pool3.len() >= 12 {
             let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
             if chain3.len() >= 4 {

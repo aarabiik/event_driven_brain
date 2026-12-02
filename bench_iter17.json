@@ -1,0 +1,12 @@
+{
+  "unique_words": 2797,
+  "total_tokens": 6911,
+  "repeat_rate": 0.0000,
+  "distinct_1": 0.4047,
+  "distinct_2": 0.7883,
+  "agreement_rate": 0.9950,
+  "complete_structure_rate": 0.9950,
+  "nonsense_bigram_rate": 0.0571,
+  "heldout_perplexity": 10266.25,
+  "top_50": [{"word": "в", "count": 508}, {"word": "и", "count": 458}, {"word": "является", "count": 101}, {"word": "на", "count": 93}, {"word": "включает", "count": 67}, {"word": "была", "count": 62}, {"word": "не", "count": 60}, {"word": "с", "count": 58}, {"word": "после", "count": 52}, {"word": "возникает", "count": 48}, {"word": "содержит", "count": 46}, {"word": "других", "count": 44}, {"word": "позволяет", "count": 42}, {"word": "имеет", "count": 34}, {"word": "которое", "count": 34}, {"word": "этого", "count": 34}, {"word": "всех", "count": 27}, {"word": "как", "count": 27}, {"word": "того", "count": 27}, {"word": "другие", "count": 26}, {"word": "используется", "count": 26}, {"word": "название", "count": 26}, {"word": "представляет", "count": 25}, {"word": "связана", "count": 25}, {"word": "для", "count": 23}, {"word": "из", "count": 22}, {"word": "населения", "count": 22}, {"word": "несколько", "count": 22}, {"word": "работает", "count": 22}, {"word": "есть", "count": 20}, {"word": "от", "count": 20}, {"word": "этом", "count": 20}, {"word": "до", "count": 19}, {"word": "за", "count": 19}, {"word": "город", "count": 18}, {"word": "например", "count": 18}, {"word": "а", "count": 17}, {"word": "определяет", "count": 17}, {"word": "по", "count": 17}, {"word": "связи", "count": 17}, {"word": "составляет", "count": 16}, {"word": "человека", "count": 16}, {"word": "что", "count": 16}, {"word": "когда", "count": 15}, {"word": "система", "count": 15}, {"word": "системы", "count": 15}, {"word": "будет", "count": 14}, {"word": "к", "count": 14}, {"word": "один", "count": 14}, {"word": "положение", "count": 14}]
+}
