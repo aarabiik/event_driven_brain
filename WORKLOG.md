@@ -43,3 +43,7 @@
   - `Distinct-1`: **0.1854**, `Distinct-2`: **0.3964**
   - `Agreement rate`: **0.6500** (было 0.5600)
   - `Bigram perplexity`: **9617.45** (упала с 60953.33 — улучшение в 6.3 раза!)
+
+## Этап 4. Награда и сон (2026-12-02 12:32)
+- В `src/plasticity/mod.rs` добавлен `BrainSystem::apply_coherence_reward` (награда за n-граммную связность и отсутствие повторов).
+- Добавлен unit-тест `test_coherence_reward_and_sleep_stability` (проверка дофамина 1.85 и сброса `fatigue` во сне).
