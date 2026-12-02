@@ -253,7 +253,64 @@ fn stage_stdp0(brain: &mut BrainSystem, lines: &[String]) -> Vec<String> {
     vocab
 }
 
-fn stage_kb(dict_lines: &[String], all_lines: &[String], vocab: &[String]) -> KnowledgeBase {
+fn is_biblio_line(line: &str) -> bool {
+    let low = line.to_lowercase();
+    if low.contains("isbn")
+        || low.contains("doi:")
+        || low.contains("под ред")
+        || low.contains("изд-во")
+        || low.contains("док. фильм")
+    {
+        return true;
+    }
+    let initials = line
+        .split_whitespace()
+        .filter(|t| {
+            t.ends_with('.')
+                && t.chars().count() <= 3
+                && t.chars().next().map(|c| c.is_uppercase()).unwrap_or(false)
+        })
+        .count();
+    initials >= 2 || (initials >= 1 && line.chars().count() < 120)
+}
+
+fn split_clean_chunks(line: &str, max_bytes: usize) -> Vec<String> {
+    if line.len() <= max_bytes {
+        return vec![line.to_string()];
+    }
+    let mut chunks = Vec::new();
+    let mut cur = String::new();
+    for part in line.split_inclusive(". ") {
+        if !cur.is_empty() && cur.len() + part.len() > max_bytes {
+            chunks.push(cur.trim().to_string());
+            cur.clear();
+        }
+        if part.len() > max_bytes {
+            if !cur.is_empty() {
+                chunks.push(cur.trim().to_string());
+                cur.clear();
+            }
+            for w in part.split_whitespace() {
+                if !cur.is_empty() && cur.len() + w.len() + 1 > max_bytes {
+                    chunks.push(cur.trim().to_string());
+                    cur.clear();
+                }
+                if !cur.is_empty() {
+                    cur.push(' ');
+                }
+                cur.push_str(w);
+            }
+        } else {
+            cur.push_str(part);
+        }
+    }
+    if cur.chars().count() >= 20 {
+        chunks.push(cur.trim().to_string());
+    }
+    chunks
+}
+
+fn stage_kb(_dict_lines: &[String], all_lines: &[String], vocab: &[String]) -> KnowledgeBase {
     let t0 = Instant::now();
     let mut kb = KnowledgeBase::with_starter_pack();
     let vocab_map: HashMap<String, u32> = vocab
@@ -263,9 +320,14 @@ fn stage_kb(dict_lines: &[String], all_lines: &[String], vocab: &[String]) -> Kn
         .collect();
 
     let mut next_id = kb.passages.len() as u32;
-    for line in dict_lines.iter().chain(all_lines.iter()) {
-        for chunk in line.as_bytes().chunks(512) {
-            let text = String::from_utf8_lossy(chunk).to_string();
+    for line in all_lines {
+        if is_biblio_line(line) {
+            continue;
+        }
+        for text in split_clean_chunks(line, 460) {
+            if text.chars().count() < 24 {
+                continue;
+            }
             kb.add_passage(next_id, next_id, &text);
             if let Some(triple) = extract_definition_triple(&text, &vocab_map, next_id) {
                 kb.add_triple(triple);

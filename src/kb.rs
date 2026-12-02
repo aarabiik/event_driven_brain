@@ -70,6 +70,7 @@ pub struct KnowledgeBase {
     pub triples: Vec<FactTriple>,
     pub passages: Vec<PassageChunk>,
     pub inverted_index: HashMap<String, Vec<u32>>,
+    pub title_index: HashMap<String, Vec<u32>>,
     pub doc_lengths: HashMap<u32, usize>,
     pub total_doc_len: usize,
     pub id_to_idx: HashMap<u32, usize>,
@@ -90,6 +91,7 @@ impl KnowledgeBase {
             triples: Vec::new(),
             passages: Vec::new(),
             inverted_index: HashMap::new(),
+            title_index: HashMap::new(),
             doc_lengths: HashMap::new(),
             total_doc_len: 0,
             id_to_idx: HashMap::new(),
@@ -193,6 +195,19 @@ impl KnowledgeBase {
 
         let idx = self.passages.len();
         self.id_to_idx.insert(id, idx);
+
+        if text.chars().count() >= 85 {
+            let head: String = text.chars().take(72).collect();
+            if let Some(pos) = head.find(" — ").or_else(|| head.find(" - ")) {
+                let mut seen_t = HashSet::new();
+                for t in Self::tokenize(&head[..pos]) {
+                    if seen_t.insert(t.clone()) {
+                        self.title_index.entry(t).or_default().push(id);
+                    }
+                }
+            }
+        }
+
         self.passages.push(PassageChunk {
             id,
             title_id,
@@ -300,6 +315,28 @@ impl KnowledgeBase {
         tok_idfs.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
         let rarest_tok = tok_idfs.first().map(|x| x.0.as_str()).unwrap_or("");
         let rarest_stem = tok_idfs.first().map(|x| x.1.as_str()).unwrap_or("");
+
+        // Заголовочный/определенческий буст (BM25F): обзорные определения не отсекаются stage1.truncate(128)
+        for (tok, stem, idf) in &tok_idfs {
+            if let Some(title_ids) = self.title_index.get(tok) {
+                for &doc_id in title_ids.iter().take(64) {
+                    *scores.entry(doc_id).or_insert(0.0) += idf * 8.0;
+                }
+            } else if stem.chars().count() >= 5 {
+                let mut cnt = 0usize;
+                for (k, title_ids) in &self.title_index {
+                    if k.starts_with(stem.as_str()) {
+                        for &doc_id in title_ids.iter().take(24) {
+                            *scores.entry(doc_id).or_insert(0.0) += idf * 5.0;
+                        }
+                        cnt += 1;
+                        if cnt >= 12 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
 
         // Учитываем UserSegment (append-only факты из диалога)
         let mut user_hits: Vec<KbHit> = Vec::new();

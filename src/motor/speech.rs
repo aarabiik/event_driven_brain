@@ -118,8 +118,16 @@ pub fn beam_search_morph_decode_with_ngram(
 
             for (lemma, activation, w_eff, fatigue) in candidates {
                 let low = lemma.to_lowercase();
-                // Разрешаем повтор однобуквенных предлогов/союзов, но запрещаем дубль знаменательных слов и подряд идущие слова
-                if low.chars().count() > 2 && beam.used_lemmas.contains(&low) {
+                // Повтор закрытого класса предлогов/союзов допустим не чаще чем через 4 слова; остальные слова не повторяются
+                let (pos, gender, number) = MorphEngine::analyze(lemma);
+                let is_reusable_short = matches!(
+                    low.as_str(),
+                    "в" | "с" | "к" | "о" | "у" | "и" | "а" | "на" | "по" | "не" | "из" | "от" | "до" | "за"
+                );
+                if beam.used_lemmas.contains(&low)
+                    && (!is_reusable_short
+                        || beam.concepts.iter().rev().take(4).any(|w| w.eq_ignore_ascii_case(lemma)))
+                {
                     continue;
                 }
                 if let Some(p1) = prev1 {
@@ -128,7 +136,6 @@ pub fn beam_search_morph_decode_with_ngram(
                     }
                 }
                 // Запрет невозможных стыков Prep -> Prep, Prep -> Conj, Conj -> Conj
-                let (pos, gender, number) = MorphEngine::analyze(lemma);
                 if let Some(p1) = prev1 {
                     let p1_pos = MorphEngine::analyze(p1).0;
                     if (p1_pos == Pos::Prep && matches!(pos, Pos::Prep | Pos::Conj | Pos::Particle))
@@ -448,7 +455,7 @@ impl BrainSystem {
                     ('а'..='я').contains(&c) || ('А'..='Я').contains(&c) || c == 'ё' || c == 'Ё'
                 });
                 let is_abbr = (ends_sent && clen <= 3 && clean.chars().next().map(|c| c.is_uppercase()).unwrap_or(false))
-                    || matches!(low.as_str(), "тыс" | "млн" | "млрд" | "руб" | "рис" | "см" | "др" | "изд" | "стр" | "ред" | "iii" | "vii" | "isbn");
+                    || matches!(low.as_str(), "го" | "тыс" | "млн" | "млрд" | "руб" | "рис" | "см" | "др" | "изд" | "стр" | "ред" | "iii" | "vii" | "isbn");
                 if has_cyr && !is_abbr && NgramModel::is_valid_token(&low) {
                     let is_acronym = clen >= 2 && clean.chars().all(|c| !c.is_alphabetic() || c.is_uppercase());
                     let tok = if prev_ended && !is_acronym {
@@ -549,13 +556,13 @@ impl BrainSystem {
             }
         }
 
-        // Изолируем пулы кандидатов: фокусируем каждое предложение на отдельном пассаже + своём срезе CSR + фоллбек-глаголах
-        let build_pool = |hit_range: std::ops::Range<usize>, csr_offset: usize, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
+        // Изолируем пулы кандидатов: 1-е предложение держится строго за топ-пассаж KB (минимум CSR-шума), 2 и 3 расширяются CSR
+        let build_pool = |hit_range: std::ops::Range<usize>, csr_offset: usize, csr_cap: usize, used: &HashSet<String>| -> Vec<(String, f32, f32, f32)> {
             let mut pool = Vec::new();
             let mut local_seen = HashSet::new();
             let mut verb_count = 0usize;
             for hit in clean_hits.iter().skip(hit_range.start).take(hit_range.len()) {
-                let act = (hit.kb_support * 0.35).clamp(0.85, 1.40);
+                let act = (hit.kb_support * 0.35).clamp(1.00, 1.55);
                 for tok in extract_tokens(&hit.text) {
                     let low = tok.to_lowercase();
                     if MorphEngine::analyze(&low).0 == Pos::Verb {
@@ -566,7 +573,6 @@ impl BrainSystem {
                     }
                 }
             }
-            // Добавляем связки только с низким весом (и при нехватке глаголов в пассаже), чтобы не подавлять живую лексику
             if verb_count < 4 {
                 for v in ["является", "представляет", "обеспечивает", "позволяет", "определяет", "работает"] {
                     if local_seen.insert(v.to_string()) {
@@ -574,24 +580,25 @@ impl BrainSystem {
                     }
                 }
             }
+            let max_pool = if pool.len() >= 22 { pool.len() + csr_cap } else { 125 }.min(130);
             let off = if csr_candidates.is_empty() { 0 } else { (csr_offset + (hash_seed % 19)) % csr_candidates.len() };
             for (w, act, w_eff, fat) in csr_candidates.iter().skip(off) {
+                if pool.len() >= max_pool {
+                    break;
+                }
                 let low = w.to_lowercase();
                 if (!used.contains(&low) || w.chars().count() <= 3) && local_seen.insert(low) {
                     pool.push((w.clone(), *act, *w_eff, *fat));
                 }
-                if pool.len() >= 125 {
-                    break;
-                }
             }
-            if pool.len() < 105 {
+            if pool.len() < max_pool {
                 for (w, act, w_eff, fat) in csr_candidates.iter().take(off) {
+                    if pool.len() >= max_pool {
+                        break;
+                    }
                     let low = w.to_lowercase();
                     if (!used.contains(&low) || w.chars().count() <= 3) && local_seen.insert(low) {
                         pool.push((w.clone(), *act, *w_eff, *fat));
-                    }
-                    if pool.len() >= 125 {
-                        break;
                     }
                 }
             }
@@ -601,7 +608,7 @@ impl BrainSystem {
         let mut used: HashSet<String> = HashSet::new();
         let first_toks = clean_hits.first().map(|h| extract_tokens(&h.text).len()).unwrap_or(0);
         let first_end = if first_toks < 22 { 2 } else { 1 };
-        let pool1 = build_pool(0..first_end, 0, &used);
+        let pool1 = build_pool(0..first_end, 0, 14, &used);
         let (chain1, sent1) = beam_search_morph_decode_with_ngram(&pool1, Some(ngram), ngram_weight, max_len, temperature);
         let mut sentences: Vec<String> = Vec::new();
         let mut full_chain: Vec<String> = Vec::new();
@@ -614,7 +621,7 @@ impl BrainSystem {
         }
 
         let r2 = if first_end < clean_hits.len() { first_end..(first_end + 2) } else { 0..clean_hits.len() };
-        let pool2 = build_pool(r2, 40, &used);
+        let pool2 = build_pool(r2, 40, 55, &used);
         if pool2.len() >= 12 {
             let (chain2, sent2) = beam_search_morph_decode_with_ngram(&pool2, Some(ngram), ngram_weight, max_len, temperature);
             if chain2.len() >= 4 {
@@ -627,7 +634,7 @@ impl BrainSystem {
         }
 
         let r3 = if first_end + 2 < clean_hits.len() { (first_end + 2)..(first_end + 6) } else { 0..clean_hits.len() };
-        let pool3 = build_pool(r3, 95, &used);
+        let pool3 = build_pool(r3, 95, 75, &used);
         if pool3.len() >= 12 {
             let (chain3, sent3) = beam_search_morph_decode_with_ngram(&pool3, Some(ngram), ngram_weight, max_len, temperature);
             if chain3.len() >= 4 {
