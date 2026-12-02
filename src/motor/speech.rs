@@ -76,22 +76,37 @@ pub fn beam_search_morph_decode_with_ngram(
             };
 
             for (lemma, activation, w_eff, fatigue) in candidates {
-                // Запрет на повтор биграммы подряд
-                if let (Some(p2), Some(p1)) = (prev2, prev1) {
-                    if p2 == p1 && p1 == lemma {
+                let low = lemma.to_lowercase();
+                // Запрет на повтор любой биграммы и любых чисел-артефактов
+                if beam.used_lemmas.contains(&low) {
+                    continue;
+                }
+                if let Some(p1) = prev1 {
+                    if p1.eq_ignore_ascii_case(lemma) {
                         continue;
                     }
                 }
-
+                // Не начинаем предложение с предлога, союза или частицы
                 let (pos, gender, number) = MorphEngine::analyze(lemma);
+                if beam.concepts.is_empty() && matches!(pos, Pos::Prep | Pos::Conj | Pos::Particle) {
+                    continue;
+                }
                 let slot_fit = beam.automaton.slot_fit(pos);
-                let rep_penalty = if beam.used_lemmas.contains(lemma) { 3.0 } else { 0.0 };
+                let rep_penalty = 0.0f32;
+
+                // Бонус за наличие сказуемого-глагола, если его ещё нет в предложении
+                let has_verb = beam.concepts.iter().any(|c| MorphEngine::analyze(c).0 == Pos::Verb);
+                let verb_bonus = if !has_verb && pos == Pos::Verb && beam.concepts.len() >= 1 {
+                    2.5
+                } else {
+                    0.0
+                };
 
                 // Мягкое ограничение на согласование (Adj + Noun)
                 let agree_bonus = if let Some(p1) = prev1 {
                     let (p1_pos, p1_g, p1_n) = MorphEngine::analyze(p1);
                     if p1_pos == Pos::Adj && pos == Pos::Noun {
-                        if p1_g == gender && p1_n == number { 0.8 } else { -1.2 }
+                        if p1_g == gender && p1_n == number { 1.4 } else { -3.0 }
                     } else {
                         0.0
                     }
@@ -105,13 +120,14 @@ pub fn beam_search_morph_decode_with_ngram(
 
                 let step_score = alpha * activation + beta * w_eff + gamma * slot_fit
                     + agree_bonus
+                    + verb_bonus
                     + lm_score
                     - delta * (fatigue + beam.fatigue_acc * 0.1)
                     - rep_penalty;
 
                 let mut nb = beam.clone();
                 nb.concepts.push(lemma.clone());
-                nb.used_lemmas.insert(lemma.clone());
+                nb.used_lemmas.insert(low);
                 nb.fatigue_acc += *fatigue;
                 nb.score += step_score;
                 nb.automaton.advance(pos, lemma, gender, number);
@@ -193,12 +209,13 @@ impl BrainSystem {
         let mut candidates: Vec<(String, f32, f32, f32)> = Vec::new();
         let mut seen = HashSet::new();
 
-        // 1. Все релевантные слова из KB (без искусственного .take(12))
+        // 1. Все релевантные слова из KB (фильтруем числа и мусор)
         for hit in &hits {
             for w in hit.text.split_whitespace() {
                 let clean = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
-                if clean.chars().count() >= 2 && seen.insert(clean.to_lowercase()) {
-                    candidates.push((clean.to_string(), hit.kb_support.max(0.45), 1.0, 0.05));
+                let has_alpha = clean.chars().any(|c| c.is_alphabetic());
+                if has_alpha && clean.chars().count() >= 2 && seen.insert(clean.to_lowercase()) {
+                    candidates.push((clean.to_string(), hit.kb_support.max(0.5), 1.0, 0.05));
                 }
             }
         }

@@ -255,15 +255,17 @@ impl MorphEngine {
         }
 
         match lower.as_str() {
-            "я" | "ты" | "он" | "она" | "оно" | "мы" | "вы" | "они" | "себя" | "это" | "то" => {
-                let g = if lower == "она" {
+            "я" | "ты" | "он" | "она" | "оно" | "мы" | "вы" | "они" | "себя" | "это" | "то"
+            | "его" | "её" | "ее" | "их" | "этот" | "эта" | "эти" | "этого" | "этом" | "того"
+            | "том" | "который" | "которая" | "которое" | "которые" | "все" | "всё" => {
+                let g = if matches!(lower.as_str(), "она" | "её" | "ее" | "эта" | "которая") {
                     Gender::Fem
-                } else if lower == "оно" || lower == "это" {
+                } else if matches!(lower.as_str(), "оно" | "это" | "то" | "которое" | "всё") {
                     Gender::Neut
                 } else {
                     Gender::Masc
                 };
-                let n = if matches!(lower.as_str(), "мы" | "вы" | "они") {
+                let n = if matches!(lower.as_str(), "мы" | "вы" | "они" | "их" | "эти" | "которые" | "все") {
                     Number::Plur
                 } else {
                     Number::Sing
@@ -428,6 +430,9 @@ impl MorphEngine {
             || lemma.ends_with("ия")
             || lemma.ends_with("ы")
             || lemma.ends_with("и")
+            || lemma.ends_with("у")
+            || lemma.ends_with("ю")
+            || lemma.ends_with("е")
         {
             return lemma.to_string();
         }
@@ -669,19 +674,25 @@ impl NgramModel {
     #[inline]
     pub fn score_next(&self, prev2: Option<&str>, prev1: Option<&str>, next: &str) -> f32 {
         let n_low = next.to_lowercase();
+        let c_next = *self.unigrams.get(&n_low).unwrap_or(&0) as f32;
+        let total = (self.total_tokens as f32).max(1.0);
+        let p_next = (c_next + 1.0) / (total + 1000.0);
+
         let mut score = 0.0f32;
         if let (Some(p2), Some(p1)) = (prev2, prev1) {
             if let Some(&c3) = self.trigrams.get(&(p2.to_lowercase(), p1.to_lowercase(), n_low.clone())) {
-                score += (c3 as f32 + 1.0).ln() * 2.0;
+                let c2_ctx = *self.bigrams.get(&(p2.to_lowercase(), p1.to_lowercase())).unwrap_or(&1) as f32;
+                let p_cond = (c3 as f32 + 0.1) / (c2_ctx + 1.0);
+                score += (p_cond / p_next.powf(0.55)).max(1.0).ln() * 2.2;
             }
         }
         if let Some(p1) = prev1 {
-            if let Some(&c2) = self.bigrams.get(&(p1.to_lowercase(), n_low.clone())) {
-                score += (c2 as f32 + 1.0).ln() * 1.2;
+            let p1_low = p1.to_lowercase();
+            if let Some(&c2) = self.bigrams.get(&(p1_low.clone(), n_low)) {
+                let c1_ctx = *self.unigrams.get(&p1_low).unwrap_or(&1) as f32;
+                let p_cond = (c2 as f32 + 0.1) / (c1_ctx + 1.0);
+                score += (p_cond / p_next.powf(0.55)).max(1.0).ln() * 1.4;
             }
-        }
-        if let Some(&c1) = self.unigrams.get(&n_low) {
-            score += (c1 as f32 + 1.0).ln() * 0.15;
         }
         score
     }
